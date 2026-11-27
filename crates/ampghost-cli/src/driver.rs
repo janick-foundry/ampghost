@@ -354,12 +354,9 @@ impl Driver {
             .collect::<Option<Vec<u8>>>()
             .context("parameter lies outside the returned patch data")?;
         let value = param.decode(&bytes)?;
-        let status = match param.status() {
-            ampghost_params::Status::Research => "[R]".to_owned(),
-            ampghost_params::Status::Verified { date } => format!("[V {date}]"),
-        };
         println!(
-            "{id} {status} at {offset}: raw {value} = {} ({} / {})",
+            "{id} [{}] at {offset}: raw {value} = {} ({} / {})",
+            param.source(),
             param.describe(value),
             param.block(),
             param.label()

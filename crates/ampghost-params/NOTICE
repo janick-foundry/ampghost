@@ -31,8 +31,17 @@ Changes made to the derived data
 * Contour Freq Shift was moved from the unused byte 06 1A to the per-contour slots 0F 31, 0F 39
   and 0F 41, and Contour Shape (0F 30, 0F 38, 0F 40) was added, matching the FxFloorBoard UI
   (stompbox_cab.cpp). Contour Select options are labelled Contour 1 to Contour 3.
-* Each entry is tagged "research" ([R], taken from FxFloorBoard) unless it was verified on a real
-  Katana 50 MK II ([V], with the verification date).
+* Every entry carries a "source" field naming the strongest evidence behind it:
+  "live" with a "date" when the address was written and read back on a real Katana 50 MK II,
+  "bts" when its address, size and raw range (or offered values) match BOSS TONE STUDIO for
+  KATANA MkII 2.1.0 address_map.js and its select menus, and "fxfloorboard" when only
+  FxFloorBoard backs it. Labels and display scaling come from FxFloorBoard in every case.
+  Live: 00 22 Gain, 00 24 Bass, 00 26 Treble, 00 28 Volume and 00 43 EQ 1 Low Gain on
+  2026-10-22; 06 17 Contour Select and the Contour Shape and Freq Shift slots 0F 30/31, 0F 38/39
+  and 0F 40/41 on 2026-10-26. FxFloorBoard only: the chain slots 06 00 to 06 13 (padding in the
+  official map), 00 19 Booster Custom Type, 00 21 Amp Type and 02 08, 04 08 Phaser Step Rate,
+  whose ranges are narrower than the official ones. All other entries are "bts".
+  ampghost-cli param-list prints every entry with its source.
 * Sixteen entries that BOSS TONE STUDIO for KATANA MkII 2.1.0 keeps hidden and fixed
   (address_map.js entries without a name) are marked "hidden" and locked to the official
   values: 00 23 Preamp 10, 00 2A Gain SW 1, 00 36 and 00 37 Bass/Treble Freq 0 to 10, and for

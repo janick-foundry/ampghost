@@ -1,3 +1,5 @@
+use std::fmt;
+
 use ampghost_protocol::PatchOffset;
 use serde::Deserialize;
 
@@ -10,10 +12,31 @@ pub enum Area {
     System,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Status {
-    Research,
-    Verified { date: &'static str },
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(tag = "source", rename_all = "lowercase")]
+pub enum Source {
+    FxFloorBoard,
+    Bts,
+    Live { date: String },
+}
+
+impl Source {
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::FxFloorBoard => "fxfloorboard",
+            Self::Bts => "bts",
+            Self::Live { .. } => "live",
+        }
+    }
+}
+
+impl fmt::Display for Source {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Live { date } => write!(formatter, "live {date}"),
+            _ => formatter.write_str(self.name()),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -60,17 +83,18 @@ pub(crate) struct RawParam {
     pub(crate) kind: ParamKind,
     #[serde(default)]
     pub(crate) hidden: bool,
+    #[serde(flatten)]
+    pub(crate) source: Source,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Param {
     raw: RawParam,
-    status: Status,
 }
 
 impl Param {
-    pub(crate) fn new(raw: RawParam, status: Status) -> Self {
-        Self { raw, status }
+    pub(crate) fn new(raw: RawParam) -> Self {
+        Self { raw }
     }
 
     pub fn id(&self) -> &str {
@@ -109,8 +133,8 @@ impl Param {
         self.raw.hidden
     }
 
-    pub fn status(&self) -> &Status {
-        &self.status
+    pub fn source(&self) -> &Source {
+        &self.raw.source
     }
 
     pub fn patch_offset(&self) -> Result<PatchOffset, ParamsError> {

@@ -4,19 +4,11 @@ use std::sync::{Arc, OnceLock};
 use serde::Deserialize;
 
 use crate::error::ParamsError;
-use crate::param::{Param, RawParam, Status};
+use crate::param::{Param, RawParam, Source};
 
 const PARAMS_JSON: &str = include_str!("../data/params.json");
 
 pub const SOURCE_ATTRIBUTION: &str = "Parameter maps derived from Katana Mk2 FxFloorBoard by Colin Willcocks (gumtown), source code 20240515, midi.xml v2.02, GPL";
-
-const VERIFIED: [([u8; 4], &str); 5] = [
-    ([0x60, 0x00, 0x00, 0x22], "2026-10-22"),
-    ([0x60, 0x00, 0x00, 0x24], "2026-10-22"),
-    ([0x60, 0x00, 0x00, 0x26], "2026-10-22"),
-    ([0x60, 0x00, 0x00, 0x28], "2026-10-22"),
-    ([0x60, 0x00, 0x00, 0x43], "2026-10-22"),
-];
 
 #[derive(Debug, Deserialize)]
 struct RawTable {
@@ -37,23 +29,23 @@ impl ParamTable {
     fn parse() -> Result<Self, ParamsError> {
         let raw: RawTable = serde_json::from_str(PARAMS_JSON)
             .map_err(|error| ParamsError::Json(Arc::new(error)))?;
-        if raw.schema != 1 {
+        if raw.schema != 2 {
             return Err(ParamsError::Parse(format!(
                 "unsupported schema {}",
                 raw.schema
             )));
         }
-        let params = raw
+        if let Some(param) = raw
             .params
-            .into_iter()
-            .map(|param| {
-                let status = VERIFIED
-                    .iter()
-                    .find(|(addr, _)| *addr == param.addr)
-                    .map_or(Status::Research, |(_, date)| Status::Verified { date });
-                Param::new(param, status)
-            })
-            .collect::<Vec<_>>();
+            .iter()
+            .find(|param| !has_valid_date(&param.source))
+        {
+            return Err(ParamsError::Parse(format!(
+                "{} has a live verification date that is not YYYY-MM-DD",
+                param.id
+            )));
+        }
+        let params = raw.params.into_iter().map(Param::new).collect::<Vec<_>>();
         let by_id = params
             .iter()
             .enumerate()
@@ -93,6 +85,17 @@ impl ParamTable {
     pub fn is_empty(&self) -> bool {
         self.params.is_empty()
     }
+}
+
+fn has_valid_date(source: &Source) -> bool {
+    let Source::Live { date } = source else {
+        return true;
+    };
+    date.len() == 10
+        && date.bytes().enumerate().all(|(index, byte)| match index {
+            4 | 7 => byte == b'-',
+            _ => byte.is_ascii_digit(),
+        })
 }
 
 pub fn table() -> Result<&'static ParamTable, ParamsError> {

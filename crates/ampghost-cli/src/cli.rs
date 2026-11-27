@@ -48,6 +48,7 @@ pub enum Action {
         id: String,
         value: u16,
     },
+    ParamList,
     PresetSave {
         name: String,
     },

@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::fs::OpenOptions;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
@@ -11,7 +12,7 @@ use ampghost_store::{
 use anyhow::{Context, Result, bail};
 
 use crate::cli::Action;
-use crate::output::sha256_hex;
+use crate::output::{hex, sha256_hex};
 
 const PROFILE: &DeviceProfile = &KATANA_50_MK2;
 const DEFAULT_LIVESET_NAME: &str = "AmpGhost";
@@ -55,8 +56,32 @@ pub fn offline(action: &Action, presets: &FileStorage) -> Option<Result<()>> {
             *dry_run,
         )),
         Action::AlbInfo { file } => Some(alb_info(file)),
+        Action::ParamList => Some(list_params()),
         _ => None,
     }
+}
+
+fn list_params() -> Result<()> {
+    let table = ampghost_params::table()?;
+    let mut counts = BTreeMap::new();
+    for param in table.iter() {
+        let source = param.source();
+        println!(
+            "{} {} [{source}] {} / {}",
+            hex(&param.address_bytes()),
+            param.id(),
+            param.block(),
+            param.label()
+        );
+        *counts.entry(source.name()).or_insert(0_usize) += 1;
+    }
+    let summary = counts
+        .iter()
+        .map(|(name, count)| format!("{name} {count}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    println!("{} parameters: {summary}", table.len());
+    Ok(())
 }
 
 pub fn key_for(name: &str) -> Result<String> {
