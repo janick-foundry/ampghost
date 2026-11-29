@@ -16,7 +16,7 @@ jobs:
       RUST_TOOLCHAIN: 1.100.0
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: |
             .ci/cargo
