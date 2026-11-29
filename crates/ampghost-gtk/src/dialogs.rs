@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use ampghost_engine::{BASE_APP_ID, PresetEntry};
 use ampghost_params::SOURCE_ATTRIBUTION;
-use ampghost_protocol::Channel;
+use ampghost_protocol::{Channel, PATCH_NAME_LEN, is_patch_name_char, validate_patch_name};
 
 use crate::files::ToneFile;
 use crate::i18n::{tr, trf};
@@ -79,6 +79,99 @@ pub fn ask_preset_name(
     let sync_dialog = dialog.clone();
     entry.connect_changed(move |entry| {
         sync_dialog.set_response_enabled("save", !entry.text().trim().is_empty());
+    });
+    dialog.present(Some(parent));
+    entry.grab_focus();
+}
+
+pub fn ask_patch_name(
+    parent: &impl IsA<gtk::Widget>,
+    current: &str,
+    on_name: impl Fn(String) + 'static,
+) {
+    let dialog = adw::AlertDialog::new(
+        Some(&tr("Rename Patch")),
+        Some(&tr(
+            "The name is written to the current sound on the amp. Amp channels are not changed.",
+        )),
+    );
+    let entry = gtk::Entry::builder()
+        .text(current)
+        .max_length(i32::try_from(PATCH_NAME_LEN).unwrap_or(i32::MAX))
+        .activates_default(true)
+        .placeholder_text(tr("Patch Name"))
+        .build();
+    entry.update_property(&[gtk::accessible::Property::Label(&tr("Patch Name"))]);
+    let hint = gtk::Label::builder()
+        .xalign(0.0)
+        .wrap(true)
+        .css_classes(["caption", "dim-label"])
+        .build();
+    let content = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .spacing(6)
+        .build();
+    content.append(&entry);
+    content.append(&hint);
+    dialog.set_extra_child(Some(&content));
+    dialog.add_responses(&[("cancel", &tr("Cancel")), ("rename", &tr("Rename"))]);
+    dialog.set_response_appearance("rename", adw::ResponseAppearance::Suggested);
+    dialog.set_default_response(Some("rename"));
+    dialog.set_close_response("cancel");
+    let current = current.to_owned();
+    let accepted = move |name: &str| {
+        !name.trim().is_empty() && name != current && validate_patch_name(name).is_ok()
+    };
+    let sync_dialog = dialog.clone();
+    let sync_accepted = accepted.clone();
+    let sync = move |entry: &gtk::Entry| {
+        let text = entry.text();
+        let name = text.trim_end();
+        let mut rejected = Vec::new();
+        for character in name
+            .chars()
+            .filter(|character| !is_patch_name_char(*character))
+        {
+            if !rejected.contains(&character) {
+                rejected.push(character);
+            }
+        }
+        if rejected.is_empty() {
+            entry.remove_css_class("error");
+            hint.remove_css_class("error");
+            hint.add_css_class("dim-label");
+            hint.set_text(&trf(
+                "{count} of {max} characters",
+                &[
+                    ("count", &name.chars().count().to_string()),
+                    ("max", &PATCH_NAME_LEN.to_string()),
+                ],
+            ));
+        } else {
+            let listed = rejected
+                .iter()
+                .map(char::to_string)
+                .collect::<Vec<_>>()
+                .join(" ");
+            entry.add_css_class("error");
+            hint.remove_css_class("dim-label");
+            hint.add_css_class("error");
+            hint.set_text(&trf(
+                "The amp cannot show {characters}. Use letters without accents, digits, spaces and ASCII symbols except ~.",
+                &[("characters", &listed)],
+            ));
+        }
+        sync_dialog.set_response_enabled("rename", sync_accepted(name));
+    };
+    sync(&entry);
+    entry.connect_changed(sync);
+    let handler_entry = entry.clone();
+    dialog.connect_response(None, move |_, response| {
+        let text = handler_entry.text();
+        let name = text.trim_end();
+        if response == "rename" && accepted(name) {
+            on_name(name.to_owned());
+        }
     });
     dialog.present(Some(parent));
     entry.grab_focus();
@@ -412,7 +505,13 @@ pub fn shortcuts(parent: &impl IsA<gtk::Widget>) {
                 (tr("Quit"), "<Control>q"),
             ],
         ),
-        (tr("Amp"), vec![(tr("Reload From Amp"), "<Control>r")]),
+        (
+            tr("Amp"),
+            vec![
+                (tr("Reload From Amp"), "<Control>r"),
+                (tr("Rename Patch"), "F2"),
+            ],
+        ),
         (
             tr("Presets"),
             vec![

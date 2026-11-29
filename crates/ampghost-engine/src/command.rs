@@ -47,6 +47,7 @@ pub enum Command {
     WriteTemp(PatchImage),
     WriteParams(Vec<ParamWrite>),
     WriteChain(u8),
+    WritePatchName(String),
     SwitchChannel(Channel),
     BackupTemp { key: String },
     ReadFullBackup,

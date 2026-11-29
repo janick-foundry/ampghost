@@ -122,6 +122,7 @@ fn install_actions(app: &adw::Application, ui: &Rc<Ui>) {
         "reconnect",
         Box::new(|ui| ui.send(Command::Detect, Job::Detect)),
     );
+    simple("rename-patch", Box::new(Ui::prompt_rename_patch));
     simple("put-back-edits", Box::new(|ui| ui.put_back_edits()));
     simple("backup-amp", Box::new(Ui::choose_backup_file));
     simple("import-tone", Box::new(Ui::choose_tone_file));
@@ -188,6 +189,7 @@ fn install_actions(app: &adw::Application, ui: &Rc<Ui>) {
     quit.connect_activate(move |_, _| quit_ui.window.close());
     app.add_action(&quit);
     app.set_accels_for_action("win.reload", &["<Control>r"]);
+    app.set_accels_for_action("win.rename-patch", &["F2"]);
     app.set_accels_for_action("win.save-preset", &["<Control>s"]);
     app.set_accels_for_action("win.search", &["<Control>f"]);
     app.set_accels_for_action("app.quit", &["<Control>q"]);
@@ -199,6 +201,7 @@ fn main_menu() -> gio::Menu {
     let menu = gio::Menu::new();
     let amp = gio::Menu::new();
     amp.append(Some(&tr("Reload From Amp")), Some("win.reload"));
+    amp.append(Some(&tr("Rename Patch…")), Some("win.rename-patch"));
     amp.append(Some(&tr("Reconnect")), Some("win.reconnect"));
     menu.append_section(None, &amp);
     let files = gio::Menu::new();
@@ -461,6 +464,11 @@ impl Ui {
         if let Some(Job::SendTone(name)) = job {
             self.set_clean_image(outcome.image);
             self.toast(&trf("Sent “{name}” to temp", &[("name", name)]));
+        } else if let Some(Job::RenamePatch(_)) = job {
+            let name = outcome.image.name();
+            tracing::info!(%name, attempts = outcome.attempts, "patch renamed");
+            self.adopt_image(outcome.image);
+            self.toast(&trf("Patch renamed to “{name}”", &[("name", &name)]));
         } else {
             self.on_write_verified(job, outcome);
         }
@@ -569,6 +577,13 @@ impl Ui {
             (Some(Job::WriteChain { .. }), _) => {
                 self.toast(&trf(
                     "Could not change the signal chain: {error}",
+                    &[("error", &report::chain(error))],
+                ));
+                self.send(Command::ReadTemp, Job::ReadTemp);
+            }
+            (Some(Job::RenamePatch(_)), _) => {
+                self.toast(&trf(
+                    "Could not rename the patch: {error}",
                     &[("error", &report::chain(error))],
                 ));
                 self.send(Command::ReadTemp, Job::ReadTemp);
@@ -848,7 +863,7 @@ impl Ui {
                 action.set_enabled(enabled);
             }
         }
-        for name in ["save-preset", "reload"] {
+        for name in ["save-preset", "reload", "rename-patch"] {
             if let Some(action) = self
                 .window
                 .lookup_action(name)

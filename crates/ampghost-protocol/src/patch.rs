@@ -4,7 +4,22 @@ use crate::address::{Address, Size};
 use crate::error::ProtocolError;
 use crate::sysex::Dt1;
 
-const NAME_LEN: u32 = 16;
+const NAME_BYTES: u32 = 16;
+
+pub const PATCH_NAME: Span = Span::new(PatchOffset::from_linear(0), NAME_BYTES);
+
+pub const PATCH_NAME_LEN: usize = NAME_BYTES as usize;
+
+pub const fn is_patch_name_char(character: char) -> bool {
+    matches!(character, ' '..='}')
+}
+
+pub fn validate_patch_name(name: &str) -> Result<(), ProtocolError> {
+    if name.chars().count() > PATCH_NAME_LEN || !name.chars().all(is_patch_name_char) {
+        return Err(ProtocolError::InvalidName(name.to_owned()));
+    }
+    Ok(())
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct PatchOffset(u32);
@@ -251,8 +266,9 @@ impl PatchImage {
     }
 
     pub fn name(&self) -> String {
-        (0..NAME_LEN)
-            .filter_map(|position| self.get(PatchOffset::from_linear(position)))
+        PATCH_NAME
+            .offsets()
+            .filter_map(|offset| self.get(offset))
             .map(char::from)
             .collect::<String>()
             .trim_end()
@@ -260,15 +276,10 @@ impl PatchImage {
     }
 
     pub fn set_name(&mut self, name: &str) -> Result<(), ProtocolError> {
-        let printable = name
-            .chars()
-            .all(|character| character.is_ascii() && !character.is_ascii_control());
-        if !printable || name.len() > NAME_LEN as usize {
-            return Err(ProtocolError::InvalidName(name.to_owned()));
-        }
-        let padded = format!("{name:<width$}", width = NAME_LEN as usize);
-        for (position, byte) in (0..NAME_LEN).zip(padded.bytes()) {
-            self.set(PatchOffset::from_linear(position), byte)?;
+        validate_patch_name(name)?;
+        let padded = format!("{name:<PATCH_NAME_LEN$}");
+        for (offset, byte) in PATCH_NAME.offsets().zip(padded.bytes()) {
+            self.set(offset, byte)?;
         }
         Ok(())
     }

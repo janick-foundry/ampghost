@@ -5,8 +5,8 @@ use std::time::{Duration, Instant};
 use ampghost_midi::{MidiBackend, PortInfo, PortWatch, katana_candidates};
 use ampghost_params::{ParamTable, ParamsError};
 use ampghost_protocol::{
-    Channel, DeviceProfile, Dt1, KATANA_50_MK2, LinkedType, PatchImage, PatchOffset, ProtocolError,
-    verify,
+    Channel, DeviceProfile, Dt1, KATANA_50_MK2, LinkedType, PATCH_NAME, PatchImage, PatchOffset,
+    ProtocolError, verify,
 };
 use ampghost_store::{
     FullBackup, LiveSetPatch, NamedBlock, Preset, PresetStorage, StoreError, TSL_MAX_PATCHES,
@@ -244,6 +244,9 @@ impl Engine {
             Command::WriteChain(pattern) => {
                 self.write_chain(pattern, sink).map(Event::ChainWritten)
             }
+            Command::WritePatchName(name) => {
+                self.write_patch_name(&name, sink).map(Event::WriteVerified)
+            }
             Command::SwitchChannel(channel) => self
                 .switch_channel(channel, sink)
                 .map(Event::ChannelSwitched),
@@ -364,6 +367,28 @@ impl Engine {
             });
         }
         session.write_verified(&target, Some(&changed), sink)
+    }
+
+    fn write_patch_name(
+        &mut self,
+        name: &str,
+        sink: &mut dyn FnMut(Event),
+    ) -> Result<WriteOutcome, EngineError> {
+        let session = self.session()?;
+        let current = session.read_temp()?;
+        let mut target = current.clone();
+        target.set_name(name)?;
+        if target == current {
+            return Ok(WriteOutcome {
+                attempts: 0,
+                packets: 0,
+                report: ampghost_protocol::VerifyReport::default(),
+                image: current,
+            });
+        }
+        tracing::info!(from = %current.name(), to = %target.name(), "patch name");
+        let offsets = PATCH_NAME.offsets().collect::<Vec<_>>();
+        session.write_verified(&target, Some(&offsets), sink)
     }
 
     fn write_chain(

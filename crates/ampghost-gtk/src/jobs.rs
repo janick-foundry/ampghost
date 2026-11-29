@@ -18,6 +18,7 @@ pub enum Job {
     ReadTemp,
     WriteParams,
     WriteChain { undo: bool },
+    RenamePatch(String),
     Switch(Channel),
     Backup(FollowUp),
     SavePreset,
@@ -44,6 +45,7 @@ impl Job {
             Self::WriteParams => tr("Writing…"),
             Self::WriteChain { undo: false } => tr("Changing signal chain…"),
             Self::WriteChain { undo: true } => tr("Undoing chain change…"),
+            Self::RenamePatch(name) => trf("Renaming patch to “{name}”…", &[("name", name)]),
             Self::Switch(channel) => {
                 trf("Switching to {channel}…", &[("channel", channel.label())])
             }
