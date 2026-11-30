@@ -222,7 +222,6 @@ fn main_menu() -> gio::Menu {
     let amp = gio::Menu::new();
     amp.append(Some(&tr("Reload From Amp")), Some("win.reload"));
     amp.append(Some(&tr("Rename Patch…")), Some("win.rename-patch"));
-    amp.append(Some(&tr("Save to Channel…")), Some("win.save-to-channel"));
     amp.append(Some(&tr("Reconnect")), Some("win.reconnect"));
     menu.append_section(None, &amp);
     let files = gio::Menu::new();
