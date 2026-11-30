@@ -17,6 +17,7 @@ pub struct Timings {
     pub connect_attempts: u8,
     pub backup_gap: Duration,
     pub backup_timeout: Duration,
+    pub store_timeout: Duration,
 }
 
 impl Default for Timings {
@@ -37,6 +38,7 @@ impl Default for Timings {
             connect_attempts: 3,
             backup_gap: Duration::from_millis(25),
             backup_timeout: Duration::from_secs(5),
+            store_timeout: Duration::from_secs(15),
         }
     }
 }

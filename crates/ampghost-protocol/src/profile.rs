@@ -3,7 +3,7 @@ use crate::blocks::{BackupLayout, MK2_PATCH_BLOCKS, MK2_SYSTEM_BLOCKS};
 use crate::channel::Channel;
 use crate::error::ProtocolError;
 use crate::identity::Identity;
-use crate::patch::{PatchImage, PatchLayout, PatchOffset, Span};
+use crate::patch::{PATCH_NAME, PatchImage, PatchLayout, PatchOffset, Span};
 use crate::plan::{WriteOrder, plan_full_write, plan_partial_write};
 use crate::sysex::{Dt1, Incoming, Rq1, SysexHeader};
 use crate::verify::{LinkedType, VerifyRules};
@@ -13,6 +13,7 @@ pub struct ChannelRow {
     pub channel: Channel,
     pub row: u8,
     pub reload_from_row: bool,
+    pub store_target: bool,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -27,9 +28,11 @@ pub struct DeviceProfile {
     pub program_change_map: Address,
     pub program_change_map_size: Size,
     pub editor_mode: Address,
+    pub patch_write: Address,
     pub channels: &'static [Channel],
     pub channel_rows: &'static [ChannelRow],
     pub verify_rules: VerifyRules,
+    pub store_compare: VerifyRules,
     pub write_order: WriteOrder,
     pub chain_pattern: PatchOffset,
     pub chain_patterns: &'static [[u8; 5]],
@@ -82,6 +85,41 @@ impl DeviceProfile {
             .iter()
             .find(|entry| entry.channel == channel && entry.reload_from_row)
             .map(|entry| entry.row)
+    }
+
+    pub fn store_row(&self, channel: Channel) -> Option<u8> {
+        self.channel_rows
+            .iter()
+            .find(|entry| entry.channel == channel && entry.store_target)
+            .map(|entry| entry.row)
+    }
+
+    pub fn is_store_row(&self, row: u8) -> bool {
+        self.channel_rows
+            .iter()
+            .any(|entry| entry.row == row && entry.store_target)
+    }
+
+    pub fn store_target(&self, channel: Channel) -> Result<u8, ProtocolError> {
+        self.store_row(channel)
+            .filter(|row| self.backup.stored_patch_rows.contains(row))
+            .ok_or(ProtocolError::NotStoreTarget(channel))
+    }
+
+    pub fn stored_name_request(&self, channel: Channel) -> Result<Rq1, ProtocolError> {
+        let row = self.store_target(channel)?;
+        let base = self.backup.stored_patch_base(row)?;
+        Ok(Rq1::new(
+            PATCH_NAME.start().address(base)?,
+            Size::from_linear(PATCH_NAME.len())?,
+        ))
+    }
+
+    pub fn store_packet(&self, channel: Channel) -> Result<Dt1, ProtocolError> {
+        let row = self.store_target(channel)?;
+        let packet = Dt1::new(self.patch_write, [STORE_BANK, row])?;
+        self.check_write(&packet)?;
+        Ok(packet)
     }
 
     pub fn full_write_plan(&self, image: &PatchImage) -> Result<Vec<Dt1>, ProtocolError> {
@@ -153,6 +191,12 @@ impl DeviceProfile {
                 _ => Err(forbidden()),
             };
         }
+        if packet.address() == self.patch_write {
+            return match packet.data() {
+                [STORE_BANK, row] if self.is_store_row(*row) => Ok(()),
+                _ => Err(forbidden()),
+            };
+        }
         let start = packet
             .address()
             .distance_from(self.temp_patch)
@@ -180,6 +224,12 @@ impl DeviceProfile {
 
 const EDITOR_MODE_OFF: u8 = 0x00;
 const EDITOR_MODE_ON: u8 = 0x01;
+const STORE_BANK: u8 = 0x00;
+
+const MK2_STORED_STATUS: [Span; 1] = [Span::between(
+    PatchOffset::new(0x06, 0x50),
+    PatchOffset::new(0x06, 0x61),
+)];
 
 const MK2_RETURNED: [Span; 2] = [
     Span::between(PatchOffset::new(0x00, 0x00), PatchOffset::new(0x07, 0x43)),
@@ -224,26 +274,31 @@ const MK2_50_CHANNEL_ROWS: [ChannelRow; 5] = [
         channel: Channel::Panel,
         row: 0,
         reload_from_row: false,
+        store_target: false,
     },
     ChannelRow {
         channel: Channel::A1,
         row: 1,
         reload_from_row: true,
+        store_target: true,
     },
     ChannelRow {
         channel: Channel::A2,
         row: 2,
         reload_from_row: true,
+        store_target: true,
     },
     ChannelRow {
         channel: Channel::B1,
         row: 5,
         reload_from_row: true,
+        store_target: true,
     },
     ChannelRow {
         channel: Channel::B2,
         row: 6,
         reload_from_row: true,
+        store_target: true,
     },
 ];
 
@@ -258,6 +313,7 @@ pub static KATANA_50_MK2: DeviceProfile = DeviceProfile {
     program_change_map: Address::from_parts(0x00, 0x02, 0x00, 0x0C),
     program_change_map_size: Size::from_parts(0x00, 0x00, 0x00, 0x09),
     editor_mode: Address::from_parts(0x7F, 0x00, 0x00, 0x01),
+    patch_write: Address::from_parts(0x7F, 0x00, 0x01, 0x04),
     channels: &[
         Channel::Panel,
         Channel::A1,
@@ -269,6 +325,10 @@ pub static KATANA_50_MK2: DeviceProfile = DeviceProfile {
     verify_rules: VerifyRules {
         amp_derived: &MK2_AMP_DERIVED,
         linked_types: &MK2_LINKED,
+    },
+    store_compare: VerifyRules {
+        amp_derived: &MK2_STORED_STATUS,
+        linked_types: &[],
     },
     write_order: WriteOrder {
         type_selects: Span::between(PatchOffset::new(0x06, 0x24), PatchOffset::new(0x06, 0x3D)),

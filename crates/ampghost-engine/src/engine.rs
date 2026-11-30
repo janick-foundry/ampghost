@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use ampghost_midi::{MidiBackend, PortInfo, PortWatch, katana_candidates};
@@ -16,8 +17,8 @@ use ampghost_store::{
 
 use crate::clock::Clock;
 use crate::command::{
-    ChainOutcome, Command, DetectReport, Event, ParamWrite, PresetEntry, Stage, SwitchOutcome,
-    WriteOutcome,
+    ChainOutcome, Command, DetectReport, Event, ParamWrite, PendingStore, PresetEntry, Stage,
+    StoreReport, StoredCheck, SwitchOutcome, WriteOutcome,
 };
 use crate::error::EngineError;
 use crate::session::Session;
@@ -38,6 +39,7 @@ pub struct Engine {
     next_port_check: Option<Instant>,
     probed: HashMap<String, u8>,
     watch: Option<PortWatch>,
+    cancel: Arc<AtomicBool>,
 }
 
 impl Engine {
@@ -59,7 +61,12 @@ impl Engine {
             next_port_check: None,
             probed: HashMap::new(),
             watch: None,
+            cancel: Arc::new(AtomicBool::new(false)),
         }
+    }
+
+    pub fn cancel_flag(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.cancel)
     }
 
     pub fn watch_ports(&mut self, notify: Box<dyn Fn() + Send>) {
@@ -253,6 +260,19 @@ impl Engine {
             Command::BackupTemp { key } => self.backup_temp(key),
             Command::ReadFullBackup => self.read_full_backup(sink).map(Event::FullBackupRead),
             Command::RestoreBackup { key } => self.restore_backup(key, sink),
+            Command::ReadStoredName(channel) => self.read_stored_name(channel),
+            Command::BackupChannel { channel, stamp } => self.backup_channel(channel, &stamp, sink),
+            Command::StoreToChannel {
+                channel,
+                name,
+                backup,
+            } => self.store_to_channel(channel, &name, backup, sink),
+            Command::CheckChannel(pending) => self.check_channel(pending, sink),
+            Command::RestoreChannel {
+                channel,
+                backup,
+                stamp,
+            } => self.restore_channel(channel, backup, &stamp, sink),
             Command::SavePreset { name } => self.save_preset(name),
             Command::SaveImportedPreset { name, image } => self.save_imported_preset(name, image),
             Command::ExportLiveset { keys, name } => self.export_liveset(&keys, &name),
@@ -540,6 +560,41 @@ impl Engine {
             .collect();
         let key = format!("auto-before-reload-{stamp}.syx");
         validate_key(&key)?;
+        let mut image =
+            self.read_stored(row, false, sink, &mut |done, total| Stage::ReadingStored {
+                channel,
+                done,
+                total,
+            })?;
+        tracing::info!(%channel, row, name = %image.name(), "stored patch read");
+        sink(Event::Progress(Stage::ReadingTemp));
+        let session = self.session()?;
+        let profile = session.profile()?;
+        let previous = session.read_temp()?;
+        keep_status(profile, &previous, &mut image)?;
+        let bytes = encode_syx(&previous, profile)?;
+        self.backups.write(&key, &bytes)?;
+        tracing::info!(%key, "temp backed up before reload");
+        let session = self.session()?;
+        let program = session.read_program_change_map()?.program(channel);
+        let written = session.write_verified(&image, None, sink)?;
+        Ok(SwitchOutcome {
+            channel,
+            program,
+            attempts: 1,
+            reloaded: true,
+            temp: written.image,
+        })
+    }
+
+    fn read_stored(
+        &mut self,
+        row: u8,
+        cancellable: bool,
+        sink: &mut dyn FnMut(Event),
+        stage: &mut dyn FnMut(usize, usize) -> Stage,
+    ) -> Result<PatchImage, EngineError> {
+        let cancel = Arc::clone(&self.cancel);
         let session = self.session()?;
         let profile = session.profile()?;
         let layout = &profile.backup;
@@ -555,11 +610,10 @@ impl Engine {
         for (block, chunks) in requests {
             let mut data = Vec::new();
             for request in chunks {
-                sink(Event::Progress(Stage::ReadingStored {
-                    channel,
-                    done,
-                    total,
-                }));
+                if cancellable && cancel.load(Ordering::SeqCst) {
+                    return Err(EngineError::Cancelled);
+                }
+                sink(Event::Progress(stage(done, total)));
                 data.extend(session.read_exact(request)?);
                 done += 1;
             }
@@ -568,29 +622,213 @@ impl Engine {
                 data,
             });
         }
-        let (mut image, report) = blocks_to_image(&blocks, &profile.patch_layout, layout)?;
-        tracing::info!(%channel, row, name = %image.name(), ?report, "stored patch read");
-        sink(Event::Progress(Stage::ReadingTemp));
-        let previous = session.read_temp()?;
-        if let Some(status) = layout.patch_block(layout.status_block) {
-            for offset in status.span().offsets() {
-                if let Some(value) = previous.get(offset) {
-                    image.set(offset, value)?;
-                }
-            }
-        }
-        let bytes = encode_syx(&previous, profile)?;
-        self.backups.write(&key, &bytes)?;
-        tracing::info!(%key, "temp backed up before reload");
+        sink(Event::Progress(stage(done, total)));
+        let (image, report) = blocks_to_image(&blocks, &profile.patch_layout, layout)?;
+        tracing::debug!(row, ?report, "stored row read");
+        Ok(image)
+    }
+
+    fn read_stored_name(&mut self, channel: Channel) -> Result<Event, EngineError> {
         let session = self.session()?;
-        let program = session.read_program_change_map()?.program(channel);
-        let written = session.write_verified(&image, None, sink)?;
-        Ok(SwitchOutcome {
+        let profile = session.profile()?;
+        let request = profile.stored_name_request(channel)?;
+        let bytes = session.read_exact(request)?;
+        let mut image = PatchImage::from_data(
+            &profile.patch_layout,
+            vec![0; profile.patch_layout.data_len()],
+        )?;
+        for (offset, byte) in PATCH_NAME.offsets().zip(bytes) {
+            image.set(offset, byte)?;
+        }
+        let name = image.name();
+        tracing::info!(%channel, %name, "stored name read");
+        Ok(Event::StoredName { channel, name })
+    }
+
+    fn backup_channel(
+        &mut self,
+        channel: Channel,
+        stamp: &str,
+        sink: &mut dyn FnMut(Event),
+    ) -> Result<Event, EngineError> {
+        self.cancel.store(false, Ordering::SeqCst);
+        let row = self.session()?.profile()?.store_target(channel)?;
+        let stamp: String = stamp
+            .chars()
+            .filter(|character| character.is_ascii_alphanumeric() || *character == '-')
+            .collect();
+        let prefix = channel_backup_prefix(channel);
+        let existing = self.backups.list()?;
+        let mut key = format!("{prefix}{stamp}.syx");
+        let mut suffix = 1;
+        while existing.contains(&key) {
+            suffix += 1;
+            key = format!("{prefix}{stamp}-{suffix}.syx");
+        }
+        validate_key(&key)?;
+        let image = self.read_stored(row, true, sink, &mut |done, total| {
+            Stage::BackingUpChannel {
+                channel,
+                done,
+                total,
+            }
+        })?;
+        if self.cancel.load(Ordering::SeqCst) {
+            return Err(EngineError::Cancelled);
+        }
+        let profile = self.session()?.profile()?;
+        let bytes = encode_syx(&image, profile)?;
+        if self.backups.list()?.contains(&key) {
+            return Err(StoreError::AlreadyExists(key).into());
+        }
+        self.backups.write(&key, &bytes)?;
+        let name = image.name();
+        tracing::info!(%channel, row, %key, %name, "channel backed up before saving");
+        Ok(Event::ChannelBackedUp { channel, key, name })
+    }
+
+    fn store_to_channel(
+        &mut self,
+        channel: Channel,
+        name: &str,
+        backup: String,
+        sink: &mut dyn FnMut(Event),
+    ) -> Result<Event, EngineError> {
+        self.session()?.profile()?.store_target(channel)?;
+        if !backup.starts_with(&channel_backup_prefix(channel)) {
+            return Err(EngineError::BackupMismatch(backup));
+        }
+        let previous = self.load_backup(&backup)?;
+        let intended = self.write_patch_name(name, sink)?.image;
+        let pending = PendingStore {
             channel,
-            program,
-            attempts: 1,
-            reloaded: true,
-            temp: written.image,
+            backup,
+            intended,
+        };
+        let report = self.store_and_check(pending, &previous, sink)?;
+        Ok(Event::ChannelStored(report))
+    }
+
+    fn restore_channel(
+        &mut self,
+        channel: Channel,
+        backup: String,
+        stamp: &str,
+        sink: &mut dyn FnMut(Event),
+    ) -> Result<Event, EngineError> {
+        self.session()?.profile()?.store_target(channel)?;
+        if !backup.starts_with(&channel_backup_prefix(channel)) {
+            return Err(EngineError::BackupMismatch(backup));
+        }
+        let mut image = self.load_backup(&backup)?;
+        let stamp: String = stamp
+            .chars()
+            .filter(|character| character.is_ascii_alphanumeric() || *character == '-')
+            .collect();
+        let key = format!("auto-before-restore-{stamp}.syx");
+        validate_key(&key)?;
+        sink(Event::Progress(Stage::BackingUpTemp));
+        let session = self.session()?;
+        let profile = session.profile()?;
+        let current = session.read_temp()?;
+        keep_status(profile, &current, &mut image)?;
+        let bytes = encode_syx(&current, profile)?;
+        if self.backups.list()?.contains(&key) {
+            return Err(StoreError::AlreadyExists(key).into());
+        }
+        self.backups.write(&key, &bytes)?;
+        tracing::info!(%key, "temp backed up before restoring a channel");
+        let previous = image.clone();
+        let intended = self.session()?.write_verified(&image, None, sink)?.image;
+        let pending = PendingStore {
+            channel,
+            backup,
+            intended,
+        };
+        let report = self.store_and_check(pending, &previous, sink)?;
+        Ok(Event::ChannelRestored(report))
+    }
+
+    fn store_and_check(
+        &mut self,
+        pending: PendingStore,
+        previous: &PatchImage,
+        sink: &mut dyn FnMut(Event),
+    ) -> Result<StoreReport, EngineError> {
+        let channel = pending.channel;
+        sink(Event::StoreStarted(pending.clone()));
+        let confirmed = self.session()?.store_to_channel(channel, sink)?;
+        if confirmed {
+            let settle = self.timings.settle;
+            self.session()?.drain(settle)?;
+        }
+        let check = self.check_stored(&pending, previous, !confirmed, sink)?;
+        tracing::info!(%channel, confirmed, ?check, "channel store finished");
+        Ok(StoreReport {
+            pending,
+            confirmed: Some(confirmed),
+            check,
+        })
+    }
+
+    fn check_channel(
+        &mut self,
+        pending: PendingStore,
+        sink: &mut dyn FnMut(Event),
+    ) -> Result<Event, EngineError> {
+        self.session()?.profile()?.store_target(pending.channel)?;
+        let previous = self.load_backup(&pending.backup)?;
+        let check = self.check_stored(&pending, &previous, false, sink)?;
+        tracing::info!(channel = %pending.channel, ?check, "channel checked");
+        Ok(Event::ChannelChecked(StoreReport {
+            pending,
+            confirmed: None,
+            check,
+        }))
+    }
+
+    fn check_stored(
+        &mut self,
+        pending: &PendingStore,
+        previous: &PatchImage,
+        timed_out: bool,
+        sink: &mut dyn FnMut(Event),
+    ) -> Result<StoredCheck, EngineError> {
+        let channel = pending.channel;
+        let profile = self.session()?.profile()?;
+        let row = profile.store_target(channel)?;
+        let stored = match self.read_stored(row, false, sink, &mut |done, total| {
+            Stage::CheckingChannel {
+                channel,
+                timed_out,
+                done,
+                total,
+            }
+        }) {
+            Ok(stored) => stored,
+            Err(error) if error.is_disconnect() => return Err(error),
+            Err(error) => {
+                tracing::warn!(%channel, error = &error as &dyn std::error::Error, "reading the channel back failed");
+                return Ok(StoredCheck::Unreadable(error.to_string()));
+            }
+        };
+        let against_new = verify(&pending.intended, &stored, &profile.store_compare);
+        if against_new.is_ok() {
+            return Ok(StoredCheck::Saved);
+        }
+        let differing = against_new
+            .mismatches
+            .iter()
+            .take(16)
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join(", ");
+        tracing::warn!(%channel, bytes = against_new.mismatches.len(), %differing, "channel differs from the saved sound");
+        if verify(previous, &stored, &profile.store_compare).is_ok() {
+            return Ok(StoredCheck::Unchanged);
+        }
+        Ok(StoredCheck::Unclear {
+            bytes: against_new.mismatches.len(),
         })
     }
 
@@ -812,6 +1050,26 @@ fn link_variant_types(
         {
             target.set(variant_at, value)?;
             tracing::info!(block = link.block, value, %variant_at, "block type stored in active variant");
+        }
+    }
+    Ok(())
+}
+
+fn channel_backup_prefix(channel: Channel) -> String {
+    format!("channel-{}-before-save-", channel.label())
+}
+
+fn keep_status(
+    profile: &DeviceProfile,
+    temp: &PatchImage,
+    image: &mut PatchImage,
+) -> Result<(), EngineError> {
+    let layout = &profile.backup;
+    if let Some(status) = layout.patch_block(layout.status_block) {
+        for offset in status.span().offsets() {
+            if let Some(value) = temp.get(offset) {
+                image.set(offset, value)?;
+            }
         }
     }
     Ok(())

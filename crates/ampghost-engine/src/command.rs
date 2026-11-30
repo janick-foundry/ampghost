@@ -49,15 +49,50 @@ pub enum Command {
     WriteChain(u8),
     WritePatchName(String),
     SwitchChannel(Channel),
-    BackupTemp { key: String },
+    BackupTemp {
+        key: String,
+    },
     ReadFullBackup,
-    RestoreBackup { key: String },
-    SavePreset { name: String },
-    SaveImportedPreset { name: String, image: PatchImage },
-    ExportLiveset { keys: Vec<String>, name: String },
-    ApplyPreset { key: String },
-    UpdatePreset { key: String, name: String },
-    DeletePreset { key: String },
+    RestoreBackup {
+        key: String,
+    },
+    ReadStoredName(Channel),
+    BackupChannel {
+        channel: Channel,
+        stamp: String,
+    },
+    StoreToChannel {
+        channel: Channel,
+        name: String,
+        backup: String,
+    },
+    CheckChannel(PendingStore),
+    RestoreChannel {
+        channel: Channel,
+        backup: String,
+        stamp: String,
+    },
+    SavePreset {
+        name: String,
+    },
+    SaveImportedPreset {
+        name: String,
+        image: PatchImage,
+    },
+    ExportLiveset {
+        keys: Vec<String>,
+        name: String,
+    },
+    ApplyPreset {
+        key: String,
+    },
+    UpdatePreset {
+        key: String,
+        name: String,
+    },
+    DeletePreset {
+        key: String,
+    },
     ListPresets,
     ListBackups,
     Shutdown,
@@ -125,6 +160,34 @@ pub struct SwitchOutcome {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PendingStore {
+    pub channel: Channel,
+    pub backup: String,
+    pub intended: PatchImage,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StoredCheck {
+    Saved,
+    Unchanged,
+    Unclear { bytes: usize },
+    Unreadable(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoreReport {
+    pub pending: PendingStore,
+    pub confirmed: Option<bool>,
+    pub check: StoredCheck,
+}
+
+impl StoreReport {
+    pub fn is_verified(&self) -> bool {
+        self.confirmed == Some(true) && self.check == StoredCheck::Saved
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PresetEntry {
     pub key: String,
     pub name: String,
@@ -171,6 +234,25 @@ pub enum Stage {
     Bouncing {
         channel: Channel,
     },
+    BackingUpChannel {
+        channel: Channel,
+        done: usize,
+        total: usize,
+    },
+    BackingUpTemp,
+    StoringChannel {
+        channel: Channel,
+    },
+    WaitingForStore {
+        channel: Channel,
+        seconds: u64,
+    },
+    CheckingChannel {
+        channel: Channel,
+        timed_out: bool,
+        done: usize,
+        total: usize,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -193,6 +275,19 @@ pub enum Event {
         image: PatchImage,
     },
     FullBackupRead(FullBackup),
+    StoredName {
+        channel: Channel,
+        name: String,
+    },
+    ChannelBackedUp {
+        channel: Channel,
+        key: String,
+        name: String,
+    },
+    StoreStarted(PendingStore),
+    ChannelStored(StoreReport),
+    ChannelChecked(StoreReport),
+    ChannelRestored(StoreReport),
     Restored {
         key: String,
         outcome: WriteOutcome,
@@ -235,6 +330,7 @@ impl Event {
         !matches!(
             self,
             Self::Progress(_)
+                | Self::StoreStarted(_)
                 | Self::Unsolicited(_)
                 | Self::AmpSwitched(_)
                 | Self::Disconnected { .. }

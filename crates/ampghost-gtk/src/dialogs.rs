@@ -95,13 +95,7 @@ pub fn ask_patch_name(
             "The name is written to the current sound on the amp. Amp channels are not changed.",
         )),
     );
-    let entry = gtk::Entry::builder()
-        .text(current)
-        .max_length(i32::try_from(PATCH_NAME_LEN).unwrap_or(i32::MAX))
-        .activates_default(true)
-        .placeholder_text(tr("Patch Name"))
-        .build();
-    entry.update_property(&[gtk::accessible::Property::Label(&tr("Patch Name"))]);
+    let entry = patch_name_entry(current, true);
     let hint = gtk::Label::builder()
         .xalign(0.0)
         .wrap(true)
@@ -125,43 +119,9 @@ pub fn ask_patch_name(
     let sync_dialog = dialog.clone();
     let sync_accepted = accepted.clone();
     let sync = move |entry: &gtk::Entry| {
+        show_name_hint(entry, &hint);
         let text = entry.text();
-        let name = text.trim_end();
-        let mut rejected = Vec::new();
-        for character in name
-            .chars()
-            .filter(|character| !is_patch_name_char(*character))
-        {
-            if !rejected.contains(&character) {
-                rejected.push(character);
-            }
-        }
-        if rejected.is_empty() {
-            entry.remove_css_class("error");
-            hint.remove_css_class("error");
-            hint.add_css_class("dim-label");
-            hint.set_text(&trf(
-                "{count} of {max} characters",
-                &[
-                    ("count", &name.chars().count().to_string()),
-                    ("max", &PATCH_NAME_LEN.to_string()),
-                ],
-            ));
-        } else {
-            let listed = rejected
-                .iter()
-                .map(char::to_string)
-                .collect::<Vec<_>>()
-                .join(" ");
-            entry.add_css_class("error");
-            hint.remove_css_class("dim-label");
-            hint.add_css_class("error");
-            hint.set_text(&trf(
-                "The amp cannot show {characters}. Use letters without accents, digits, spaces and ASCII symbols except ~.",
-                &[("characters", &listed)],
-            ));
-        }
-        sync_dialog.set_response_enabled("rename", sync_accepted(name));
+        sync_dialog.set_response_enabled("rename", sync_accepted(text.trim_end()));
     };
     sync(&entry);
     entry.connect_changed(sync);
@@ -175,6 +135,57 @@ pub fn ask_patch_name(
     });
     dialog.present(Some(parent));
     entry.grab_focus();
+}
+
+pub fn patch_name_entry(current: &str, activates_default: bool) -> gtk::Entry {
+    let entry = gtk::Entry::builder()
+        .text(current)
+        .max_length(i32::try_from(PATCH_NAME_LEN).unwrap_or(i32::MAX))
+        .activates_default(activates_default)
+        .placeholder_text(tr("Patch Name"))
+        .build();
+    entry.update_property(&[gtk::accessible::Property::Label(&tr("Patch Name"))]);
+    entry
+}
+
+pub fn show_name_hint(entry: &gtk::Entry, hint: &gtk::Label) -> bool {
+    let text = entry.text();
+    let name = text.trim_end();
+    let mut rejected = Vec::new();
+    for character in name
+        .chars()
+        .filter(|character| !is_patch_name_char(*character))
+    {
+        if !rejected.contains(&character) {
+            rejected.push(character);
+        }
+    }
+    if rejected.is_empty() {
+        entry.remove_css_class("error");
+        hint.remove_css_class("error");
+        hint.add_css_class("dim-label");
+        hint.set_text(&trf(
+            "{count} of {max} characters",
+            &[
+                ("count", &name.chars().count().to_string()),
+                ("max", &PATCH_NAME_LEN.to_string()),
+            ],
+        ));
+    } else {
+        let listed = rejected
+            .iter()
+            .map(char::to_string)
+            .collect::<Vec<_>>()
+            .join(" ");
+        entry.add_css_class("error");
+        hint.remove_css_class("dim-label");
+        hint.add_css_class("error");
+        hint.set_text(&trf(
+            "The amp cannot show {characters}. Use letters without accents, digits, spaces and ASCII symbols except ~.",
+            &[("characters", &listed)],
+        ));
+    }
+    !name.trim().is_empty() && validate_patch_name(name).is_ok()
 }
 
 pub fn confirm_replace(parent: &impl IsA<gtk::Widget>, name: &str, on_yes: impl Fn() + 'static) {
@@ -510,6 +521,7 @@ pub fn shortcuts(parent: &impl IsA<gtk::Widget>) {
             vec![
                 (tr("Reload From Amp"), "<Control>r"),
                 (tr("Rename Patch"), "F2"),
+                (tr("Save to Channel"), "<Control><Shift>s"),
             ],
         ),
         (

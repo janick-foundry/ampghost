@@ -268,3 +268,7 @@ row.preset-row:hover .preset-apply,
 row.preset-row:focus-visible .preset-apply {
   opacity: 1;
 }
+
+.save-target-row .channel-button {
+  min-width: 64px;
+}

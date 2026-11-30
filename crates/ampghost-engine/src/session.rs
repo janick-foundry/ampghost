@@ -429,6 +429,51 @@ impl Session {
         Ok(true)
     }
 
+    pub(crate) fn store_to_channel(
+        &mut self,
+        channel: Channel,
+        sink: &mut dyn FnMut(Event),
+    ) -> Result<bool, EngineError> {
+        let profile = self.profile()?;
+        let packet = profile.store_packet(channel)?;
+        self.editor_mode_on(sink)?;
+        self.drain(self.timings.pre_request_drain)?;
+        sink(Event::Progress(Stage::StoringChannel { channel }));
+        tracing::info!(%channel, %packet, "storing temp to channel");
+        self.transport.send(&profile.encode_write(&packet))?;
+        self.hold_off_program_change();
+        let started = self.clock.now();
+        let deadline = started + self.timings.store_timeout;
+        let mut reported = 0;
+        sink(Event::Progress(Stage::WaitingForStore {
+            channel,
+            seconds: 0,
+        }));
+        loop {
+            let now = self.clock.now();
+            if now >= deadline {
+                tracing::warn!(%channel, seconds = self.timings.store_timeout.as_secs(), "no store confirmation, not sending again");
+                return Ok(false);
+            }
+            let tick = started + Duration::from_secs(reported + 1);
+            match self.next_message(tick.min(deadline))? {
+                Some(Incoming::Dt1(reply)) if reply.address() == packet.address() => {
+                    tracing::info!(%channel, %reply, millis = self.clock.now().duration_since(started).as_millis(), "store confirmed");
+                    return Ok(true);
+                }
+                Some(Incoming::Dt1(other)) => self.unsolicited.push(other),
+                Some(_) => {}
+                None => {
+                    let seconds = self.clock.now().duration_since(started).as_secs();
+                    if seconds > reported {
+                        reported = seconds;
+                        sink(Event::Progress(Stage::WaitingForStore { channel, seconds }));
+                    }
+                }
+            }
+        }
+    }
+
     pub(crate) fn write_verified(
         &mut self,
         target: &PatchImage,

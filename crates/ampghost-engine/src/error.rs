@@ -47,6 +47,10 @@ pub enum EngineError {
     PresetEncoding,
     #[error("the Katana was disconnected")]
     Disconnected,
+    #[error("cancelled before anything was written")]
+    Cancelled,
+    #[error("backup {0} is not a backup of the channel that is being saved")]
+    BackupMismatch(String),
     #[error("engine thread is not running")]
     Stopped,
 }

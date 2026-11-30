@@ -79,18 +79,48 @@ fn split_messages_ignores_noise() {
 }
 
 #[test]
-fn check_write_allows_temp_and_editor_mode_only() -> TestResult {
+fn check_write_allows_temp_editor_mode_and_channel_store_only() -> TestResult {
     let profile = &KATANA_50_MK2;
     profile.check_write(&Dt1::new(
         Address::from_parts(0x60, 0x00, 0x00, 0x00),
         [0x41],
     )?)?;
     profile.check_write(&profile.editor_mode_on()?)?;
+    for row in [1, 2, 5, 6] {
+        profile.check_write(&Dt1::new(
+            Address::from_parts(0x7F, 0x00, 0x01, 0x04),
+            [0x00, row],
+        )?)?;
+    }
+    for row in [0, 3, 4, 7, 8, 9, 0x7F] {
+        let packet = Dt1::new(Address::from_parts(0x7F, 0x00, 0x01, 0x04), [0x00, row])?;
+        assert!(
+            matches!(
+                profile.check_write(&packet),
+                Err(ProtocolError::WriteForbidden { .. })
+            ),
+            "{packet}"
+        );
+    }
     for (address, data) in [
+        (Address::from_parts(0x7F, 0x00, 0x01, 0x04), vec![0x01]),
         (
             Address::from_parts(0x7F, 0x00, 0x01, 0x04),
-            vec![0x00, 0x05],
+            vec![0x01, 0x01],
         ),
+        (
+            Address::from_parts(0x7F, 0x00, 0x01, 0x04),
+            vec![0x00, 0x01, 0x00],
+        ),
+        (
+            Address::from_parts(0x7F, 0x00, 0x01, 0x00),
+            vec![0x00, 0x01],
+        ),
+        (
+            Address::from_parts(0x7F, 0x01, 0x00, 0x03),
+            vec![0x00, 0x01],
+        ),
+        (Address::from_parts(0x7F, 0x01, 0x02, 0x00), vec![0x00]),
         (
             Address::from_parts(0x7F, 0x00, 0x00, 0x01),
             vec![0x01, 0x00],

@@ -1,4 +1,4 @@
-use ampghost_engine::{DeviceInfo, PresetEntry};
+use ampghost_engine::{DeviceInfo, PendingStore, PresetEntry};
 use ampghost_protocol::{Channel, DeviceProfile, PatchImage};
 
 #[derive(Default)]
@@ -14,6 +14,8 @@ pub(super) struct Model {
     pub(super) failed_detect: bool,
     pub(super) held: Option<Held>,
     pub(super) lost_edits: Option<PatchImage>,
+    pub(super) storing: Option<PendingStore>,
+    pub(super) interrupted: Option<PendingStore>,
 }
 
 pub(super) struct Held {

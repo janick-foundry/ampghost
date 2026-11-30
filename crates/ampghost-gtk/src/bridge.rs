@@ -1,5 +1,6 @@
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 use ampghost_engine::{
     Engine, EngineHandle, Envelope, FileStorage, SystemClock, default_data_dir, spawn,
@@ -12,18 +13,22 @@ pub struct Bridge {
     pub handle: EngineHandle,
     pub events: UnboundedReceiver<Envelope>,
     pub data_dir: PathBuf,
+    pub backups_dir: PathBuf,
+    pub cancel: Arc<AtomicBool>,
 }
 
 pub fn start() -> Result<Bridge> {
     let data_dir = default_data_dir().context("no user data directory available")?;
     let presets = FileStorage::new(data_dir.join("presets")).with_extension(".json");
-    let backups = FileStorage::new(data_dir.join("backups")).with_extension(".syx");
+    let backups_dir = data_dir.join("backups");
+    let backups = FileStorage::new(&backups_dir).with_extension(".syx");
     let engine = Engine::new(
         Box::new(MidirBackend::new()),
         Arc::new(SystemClock),
         Box::new(presets),
         Box::new(backups),
     );
+    let cancel = engine.cancel_flag();
     let (sender, events) = unbounded();
     let handle = spawn(
         engine,
@@ -38,5 +43,7 @@ pub fn start() -> Result<Bridge> {
         handle,
         events,
         data_dir,
+        backups_dir,
+        cancel,
     })
 }

@@ -31,6 +31,11 @@ pub enum Job {
     SaveTone(String),
     SendTone(String),
     ExportPresets(PathBuf),
+    ReadStoredName(Channel),
+    BackupChannel { channel: Channel, name: String },
+    StoreChannel(Channel),
+    CheckChannel(Channel),
+    RestoreChannel(Channel),
 }
 
 impl Job {
@@ -59,6 +64,21 @@ impl Job {
             Self::SaveTone(name) => trf("Saving “{name}”…", &[("name", name)]),
             Self::SendTone(name) => trf("Sending “{name}” to temp…", &[("name", name)]),
             Self::ExportPresets(_) => tr("Exporting presets…"),
+            Self::ReadStoredName(channel) => {
+                trf("Reading {channel}…", &[("channel", channel.label())])
+            }
+            Self::BackupChannel { channel, .. } => {
+                trf("Backing up {channel}…", &[("channel", channel.label())])
+            }
+            Self::StoreChannel(channel) => {
+                trf("Saving to {channel}…", &[("channel", channel.label())])
+            }
+            Self::CheckChannel(channel) => {
+                trf("Checking {channel}…", &[("channel", channel.label())])
+            }
+            Self::RestoreChannel(channel) => {
+                trf("Restoring {channel}…", &[("channel", channel.label())])
+            }
             Self::ListPresets => String::new(),
         }
     }
