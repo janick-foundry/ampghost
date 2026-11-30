@@ -179,7 +179,6 @@ pub(super) struct Progress {
     buttons: gtk::Box,
     cancel: gtk::Button,
     origin: Origin,
-    channel: Channel,
     current: Cell<usize>,
     backup: RefCell<Option<String>>,
     pending: RefCell<Option<PendingStore>>,
@@ -192,13 +191,13 @@ impl Progress {
             Origin::Save => vec![
                 trf("Backing up {channel}…", &[("channel", label)]),
                 tr("Writing…"),
-                tr("Waiting for Katana confirmation…"),
+                trf("Saving to {channel}…", &[("channel", label)]),
                 tr("Verifying…"),
             ],
             Origin::Restore => vec![
                 tr("Backing up current sound…"),
                 tr("Writing…"),
-                tr("Waiting for Katana confirmation…"),
+                trf("Saving to {channel}…", &[("channel", label)]),
                 tr("Verifying…"),
             ],
             Origin::Check => vec![trf("Checking {channel}…", &[("channel", label)])],
@@ -268,7 +267,6 @@ impl Progress {
             buttons,
             cancel,
             origin,
-            channel,
             current: Cell::new(0),
             backup: RefCell::new(None),
             pending: RefCell::new(None),
@@ -325,36 +323,17 @@ impl Progress {
                 Stage::EditorMode
                 | Stage::Writing { .. }
                 | Stage::Verifying { .. }
-                | Stage::Rewriting { .. }
-                | Stage::StoringChannel { .. },
+                | Stage::Rewriting { .. },
             ) => {
                 if self.current.get() < 2 {
                     self.advance(1);
                 }
             }
-            (Origin::Save | Origin::Restore, Stage::WaitingForStore { seconds, .. }) => {
-                self.advance(2);
-                self.detail(2, &trf("{seconds} s", &[("seconds", &seconds.to_string())]));
-            }
             (
                 Origin::Save | Origin::Restore,
-                Stage::CheckingChannel {
-                    timed_out,
-                    done,
-                    total,
-                    ..
-                },
-            ) => {
-                if timed_out && self.current.get() == 2 {
-                    self.mark(2, "warning");
-                    self.detail(2, "");
-                    self.current.set(3);
-                    self.mark(3, "active");
-                    self.note.set_text(&trf(
-                        "The Katana did not confirm. Checking {channel}…",
-                        &[("channel", self.channel.label())],
-                    ));
-                }
+                Stage::PreparingStore { .. } | Stage::StoringChannel { .. },
+            ) => self.advance(2),
+            (Origin::Save | Origin::Restore, Stage::CheckingChannel { done, total, .. }) => {
                 self.advance(3);
                 self.detail(
                     3,
@@ -430,10 +409,6 @@ fn step_row(name: &str) -> (gtk::Box, Step) {
         &gtk::Image::from_icon_name("object-select-symbolic"),
         Some("done"),
     );
-    mark.add_named(
-        &gtk::Image::from_icon_name("dialog-warning-symbolic"),
-        Some("warning"),
-    );
     mark.set_visible_child_name("pending");
     mark.set_size_request(16, 16);
     let text = gtk::Label::builder()
@@ -482,51 +457,48 @@ fn result_view(report: &StoreReport, origin: Origin) -> (String, String, Vec<Act
         pending: pending.clone(),
         highlighted,
     };
-    match (origin, report.confirmed) {
-        (Origin::Save, Some(true)) if matches!(report.check, StoredCheck::Unreadable(_)) => (
+    match (origin, &report.check) {
+        (Origin::Save, StoredCheck::Unreadable(_)) => (
             tr("The Save Could Not Be Verified"),
             trf(
-                "The Katana confirmed the save, but {channel} could not be read back, the result is unknown. The previous content of {channel} is in the backup {file}.",
+                "{channel} could not be read back after the save, the result is unknown. The previous content of {channel} is in the backup {file}.",
                 &[("channel", label), ("file", &key)],
             ),
             vec![Action::Close, show, check, restore],
         ),
-        (Origin::Save, Some(true)) => (
-            tr("The Stored Sound Does Not Match"),
-            trf(
-                "The Katana confirmed the save, but {channel} differs from the sound that was saved. The previous content of {channel} is in the backup {file}.",
-                &[("channel", label), ("file", &key)],
-            ),
-            vec![Action::Close, show, restore],
+        (Origin::Save, StoredCheck::Unchanged) => (
+            tr("The Katana Did Not Save the Sound"),
+            format!("{}\n{}", sentence, trf("Backup: {file}", &[("file", &key)])),
+            vec![
+                Action::Close,
+                show,
+                check,
+                Action::Restore {
+                    pending: pending.clone(),
+                    highlighted: false,
+                },
+            ],
         ),
         (Origin::Save, _) => (
-            tr("The Katana Did Not Confirm the Save"),
-            format!(
-                "{}\n{}\n{}",
-                tr("No confirmation arrived within 15 seconds."),
-                sentence,
-                trf("Backup: {file}", &[("file", &key)]),
+            tr("The Stored Sound Does Not Match"),
+            trf(
+                "{channel} differs from the sound that was saved. The previous content of {channel} is in the backup {file}.",
+                &[("channel", label), ("file", &key)],
             ),
             vec![Action::Close, show, check, restore],
         ),
-        (Origin::Restore, confirmed) => {
-            let mut body = String::new();
-            if confirmed == Some(false) {
-                body.push_str(&tr("No confirmation arrived within 15 seconds."));
-                body.push('\n');
-            }
-            body.push_str(&sentence);
-            body.push('\n');
-            body.push_str(&trf(
-                "The backup {file} stays on this computer.",
-                &[("file", &key)],
-            ));
-            (
-                tr("Restore Failed"),
-                body,
-                vec![Action::Close, show, check, restore],
-            )
-        }
+        (Origin::Restore, _) => (
+            tr("Restore Failed"),
+            format!(
+                "{}\n{}",
+                sentence,
+                trf(
+                    "The backup {file} stays on this computer.",
+                    &[("file", &key)]
+                ),
+            ),
+            vec![Action::Close, show, check, restore],
+        ),
         (Origin::Check, _) => (
             trf("Checked {channel}", &[("channel", label)]),
             format!("{}\n{}", sentence, trf("Backup: {file}", &[("file", &key)])),

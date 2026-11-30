@@ -429,6 +429,36 @@ impl Session {
         Ok(true)
     }
 
+    fn drain_until_quiet(&mut self) -> Result<bool, EngineError> {
+        let started = self.clock.now();
+        let limit = started + self.timings.store_quiet_limit;
+        let mut absorbed = 0_usize;
+        loop {
+            let deadline = (self.clock.now() + self.timings.store_quiet).min(limit);
+            match self.next_message(deadline)? {
+                Some(Incoming::Dt1(packet)) => {
+                    absorbed += 1;
+                    self.unsolicited.push(packet);
+                }
+                Some(_) => absorbed += 1,
+                None => {
+                    let quiet = self.clock.now() < limit;
+                    let millis = self.clock.now().duration_since(started).as_millis();
+                    if quiet {
+                        tracing::debug!(absorbed, millis, "port quiet");
+                    } else {
+                        tracing::warn!(absorbed, millis, "port still busy, going on");
+                    }
+                    return Ok(quiet);
+                }
+            }
+            if self.clock.now() >= limit {
+                tracing::warn!(absorbed, "port still busy, going on");
+                return Ok(false);
+            }
+        }
+    }
+
     pub(crate) fn store_to_channel(
         &mut self,
         channel: Channel,
@@ -436,42 +466,32 @@ impl Session {
     ) -> Result<bool, EngineError> {
         let profile = self.profile()?;
         let packet = profile.store_packet(channel)?;
-        self.editor_mode_on(sink)?;
-        self.drain(self.timings.pre_request_drain)?;
+        sink(Event::Progress(Stage::PreparingStore { channel }));
+        if !self.editor_mode {
+            sink(Event::Progress(Stage::EditorMode));
+            self.enter_editor_mode()?;
+            tracing::info!("editor mode turned on, waiting for the temp dump to end");
+            self.drain_until_quiet()?;
+        }
+        self.drain_until_quiet()?;
         sink(Event::Progress(Stage::StoringChannel { channel }));
-        tracing::info!(%channel, %packet, "storing temp to channel");
+        tracing::info!(%channel, %packet, "storing temp to channel, sent once");
         self.transport.send(&profile.encode_write(&packet))?;
         self.hold_off_program_change();
         let started = self.clock.now();
-        let deadline = started + self.timings.store_timeout;
-        let mut reported = 0;
-        sink(Event::Progress(Stage::WaitingForStore {
-            channel,
-            seconds: 0,
-        }));
-        loop {
-            let now = self.clock.now();
-            if now >= deadline {
-                tracing::warn!(%channel, seconds = self.timings.store_timeout.as_secs(), "no store confirmation, not sending again");
-                return Ok(false);
-            }
-            let tick = started + Duration::from_secs(reported + 1);
-            match self.next_message(tick.min(deadline))? {
-                Some(Incoming::Dt1(reply)) if reply.address() == packet.address() => {
-                    tracing::info!(%channel, %reply, millis = self.clock.now().duration_since(started).as_millis(), "store confirmed");
-                    return Ok(true);
+        let deadline = started + self.timings.store_settle;
+        let mut echoed = false;
+        while let Some(message) = self.next_message(deadline)? {
+            match message {
+                Incoming::Dt1(reply) if reply.address() == packet.address() => {
+                    tracing::info!(%channel, %reply, millis = self.clock.now().duration_since(started).as_millis(), "store echo");
+                    echoed = true;
                 }
-                Some(Incoming::Dt1(other)) => self.unsolicited.push(other),
-                Some(_) => {}
-                None => {
-                    let seconds = self.clock.now().duration_since(started).as_secs();
-                    if seconds > reported {
-                        reported = seconds;
-                        sink(Event::Progress(Stage::WaitingForStore { channel, seconds }));
-                    }
-                }
+                Incoming::Dt1(other) => self.unsolicited.push(other),
+                _ => {}
             }
         }
+        Ok(echoed)
     }
 
     pub(crate) fn write_verified(

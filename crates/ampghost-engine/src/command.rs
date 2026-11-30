@@ -177,13 +177,12 @@ pub enum StoredCheck {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StoreReport {
     pub pending: PendingStore,
-    pub confirmed: Option<bool>,
     pub check: StoredCheck,
 }
 
 impl StoreReport {
     pub fn is_verified(&self) -> bool {
-        self.confirmed == Some(true) && self.check == StoredCheck::Saved
+        self.check == StoredCheck::Saved
     }
 }
 
@@ -240,16 +239,14 @@ pub enum Stage {
         total: usize,
     },
     BackingUpTemp,
+    PreparingStore {
+        channel: Channel,
+    },
     StoringChannel {
         channel: Channel,
     },
-    WaitingForStore {
-        channel: Channel,
-        seconds: u64,
-    },
     CheckingChannel {
         channel: Channel,
-        timed_out: bool,
         done: usize,
         total: usize,
     },

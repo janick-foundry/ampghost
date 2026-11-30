@@ -757,18 +757,10 @@ impl Engine {
     ) -> Result<StoreReport, EngineError> {
         let channel = pending.channel;
         sink(Event::StoreStarted(pending.clone()));
-        let confirmed = self.session()?.store_to_channel(channel, sink)?;
-        if confirmed {
-            let settle = self.timings.settle;
-            self.session()?.drain(settle)?;
-        }
-        let check = self.check_stored(&pending, previous, !confirmed, sink)?;
-        tracing::info!(%channel, confirmed, ?check, "channel store finished");
-        Ok(StoreReport {
-            pending,
-            confirmed: Some(confirmed),
-            check,
-        })
+        let echoed = self.session()?.store_to_channel(channel, sink)?;
+        let check = self.check_stored(&pending, previous, sink)?;
+        tracing::info!(%channel, echoed, ?check, "channel store finished");
+        Ok(StoreReport { pending, check })
     }
 
     fn check_channel(
@@ -778,20 +770,15 @@ impl Engine {
     ) -> Result<Event, EngineError> {
         self.session()?.profile()?.store_target(pending.channel)?;
         let previous = self.load_backup(&pending.backup)?;
-        let check = self.check_stored(&pending, &previous, false, sink)?;
+        let check = self.check_stored(&pending, &previous, sink)?;
         tracing::info!(channel = %pending.channel, ?check, "channel checked");
-        Ok(Event::ChannelChecked(StoreReport {
-            pending,
-            confirmed: None,
-            check,
-        }))
+        Ok(Event::ChannelChecked(StoreReport { pending, check }))
     }
 
     fn check_stored(
         &mut self,
         pending: &PendingStore,
         previous: &PatchImage,
-        timed_out: bool,
         sink: &mut dyn FnMut(Event),
     ) -> Result<StoredCheck, EngineError> {
         let channel = pending.channel;
@@ -800,7 +787,6 @@ impl Engine {
         let stored = match self.read_stored(row, false, sink, &mut |done, total| {
             Stage::CheckingChannel {
                 channel,
-                timed_out,
                 done,
                 total,
             }

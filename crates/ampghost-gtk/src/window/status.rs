@@ -222,7 +222,10 @@ impl Ui {
             Stage::StoringChannel { channel } => {
                 trf("Saving to {channel}…", &[("channel", channel.label())])
             }
-            Stage::WaitingForStore { .. } => tr("Waiting for Katana confirmation…"),
+            Stage::PreparingStore { channel } => trf(
+                "Waiting for the Katana before saving to {channel}…",
+                &[("channel", channel.label())],
+            ),
             Stage::CheckingChannel { channel, .. } => {
                 trf("Checking {channel}…", &[("channel", channel.label())])
             }
