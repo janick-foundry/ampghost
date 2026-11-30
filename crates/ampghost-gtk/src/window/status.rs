@@ -252,29 +252,6 @@ impl Ui {
         });
     }
 
-    pub(super) fn prompt_rename_patch(self: &Rc<Self>) {
-        if !self.can_write() || self.is_busy() {
-            return;
-        }
-        let current = self
-            .model
-            .borrow()
-            .image
-            .as_ref()
-            .map_or_default(PatchImage::name);
-        let ui = Rc::clone(self);
-        dialogs::ask_patch_name(&self.window, &current, move |name| {
-            if !ui.can_write() || ui.is_busy() {
-                return;
-            }
-            ui.flush_writes_now();
-            ui.send(
-                Command::WritePatchName(name.clone()),
-                Job::RenamePatch(name),
-            );
-        });
-    }
-
     pub(super) fn switch_now(&self, channel: Channel) {
         self.drop_pending_writes("switching channel");
         self.send(Command::SwitchChannel(channel), Job::Switch(channel));

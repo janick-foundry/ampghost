@@ -251,9 +251,6 @@ impl Engine {
             Command::WriteChain(pattern) => {
                 self.write_chain(pattern, sink).map(Event::ChainWritten)
             }
-            Command::WritePatchName(name) => {
-                self.write_patch_name(&name, sink).map(Event::WriteVerified)
-            }
             Command::SwitchChannel(channel) => self
                 .switch_channel(channel, sink)
                 .map(Event::ChannelSwitched),
@@ -278,6 +275,7 @@ impl Engine {
             Command::ExportLiveset { keys, name } => self.export_liveset(&keys, &name),
             Command::ApplyPreset { key } => self.apply_preset(key, sink),
             Command::UpdatePreset { key, name } => self.update_preset(key, name),
+            Command::RenamePreset { key, name } => self.rename_preset(key, name),
             Command::DeletePreset { key } => {
                 validate_key(&key)?;
                 self.presets.delete(&key)?;
@@ -387,28 +385,6 @@ impl Engine {
             });
         }
         session.write_verified(&target, Some(&changed), sink)
-    }
-
-    fn write_patch_name(
-        &mut self,
-        name: &str,
-        sink: &mut dyn FnMut(Event),
-    ) -> Result<WriteOutcome, EngineError> {
-        let session = self.session()?;
-        let current = session.read_temp()?;
-        let mut target = current.clone();
-        target.set_name(name)?;
-        if target == current {
-            return Ok(WriteOutcome {
-                attempts: 0,
-                packets: 0,
-                report: ampghost_protocol::VerifyReport::default(),
-                image: current,
-            });
-        }
-        tracing::info!(from = %current.name(), to = %target.name(), "patch name");
-        let offsets = PATCH_NAME.offsets().collect::<Vec<_>>();
-        session.write_verified(&target, Some(&offsets), sink)
     }
 
     fn write_chain(
@@ -982,6 +958,36 @@ impl Engine {
             self.presets.delete(&previous)?;
         }
         Ok(Event::PresetUpdated {
+            previous,
+            key,
+            name,
+        })
+    }
+
+    fn rename_preset(&mut self, previous: String, name: String) -> Result<Event, EngineError> {
+        validate_key(&previous)?;
+        let text = String::from_utf8(self.presets.read(&previous)?)
+            .map_err(|_| EngineError::PresetEncoding)?;
+        let profile = self
+            .session
+            .as_ref()
+            .and_then(|session| session.profile().ok())
+            .unwrap_or(&KATANA_50_MK2);
+        let preset = decode_preset(&text, &profile.patch_layout, profile.temp_patch)?;
+        let key = preset_key(&name)?;
+        if key != previous && self.presets.list()?.contains(&key) {
+            return Err(StoreError::AlreadyExists(key).into());
+        }
+        let mut image = preset.image;
+        image.set_name(&name)?;
+        let renamed = Preset::new(name.clone(), preset.model, preset.created, image)?;
+        let text = encode_preset(&renamed, profile.temp_patch)?;
+        self.presets.write(&key, text.as_bytes())?;
+        if key != previous {
+            self.presets.delete(&previous)?;
+        }
+        tracing::info!(%previous, %key, %name, "preset renamed");
+        Ok(Event::PresetRenamed {
             previous,
             key,
             name,

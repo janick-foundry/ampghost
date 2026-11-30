@@ -132,7 +132,6 @@ fn install_actions(app: &adw::Application, ui: &Rc<Ui>) {
         "reconnect",
         Box::new(|ui| ui.send(Command::Detect, Job::Detect)),
     );
-    simple("rename-patch", Box::new(Ui::prompt_rename_patch));
     simple("save-to-channel", Box::new(Ui::prompt_save_to_channel));
     let show_backup = gio::SimpleAction::new("show-backup", Some(glib::VariantTy::STRING));
     let show_ui = Rc::clone(ui);
@@ -148,6 +147,7 @@ fn install_actions(app: &adw::Application, ui: &Rc<Ui>) {
     simple("export-presets", Box::new(Ui::prompt_export));
     simple("save-preset", Box::new(|ui| ui.prompt_save_preset(None)));
     simple("update-preset", Box::new(Ui::prompt_update_preset));
+    simple("rename-preset", Box::new(Ui::prompt_rename_preset));
     simple("delete-preset", Box::new(Ui::prompt_delete_preset));
     simple(
         "search",
@@ -208,7 +208,6 @@ fn install_actions(app: &adw::Application, ui: &Rc<Ui>) {
     quit.connect_activate(move |_, _| quit_ui.window.close());
     app.add_action(&quit);
     app.set_accels_for_action("win.reload", &["<Control>r"]);
-    app.set_accels_for_action("win.rename-patch", &["F2"]);
     app.set_accels_for_action("win.save-preset", &["<Control>s"]);
     app.set_accels_for_action("win.save-to-channel", &["<Control><Shift>s"]);
     app.set_accels_for_action("win.search", &["<Control>f"]);
@@ -221,7 +220,6 @@ fn main_menu() -> gio::Menu {
     let menu = gio::Menu::new();
     let amp = gio::Menu::new();
     amp.append(Some(&tr("Reload From Amp")), Some("win.reload"));
-    amp.append(Some(&tr("Rename Patch…")), Some("win.rename-patch"));
     amp.append(Some(&tr("Reconnect")), Some("win.reconnect"));
     menu.append_section(None, &amp);
     let files = gio::Menu::new();
@@ -437,6 +435,11 @@ impl Ui {
                 key,
                 name,
             } => self.on_preset_updated(&previous, key, &name),
+            Event::PresetRenamed {
+                previous,
+                key,
+                name,
+            } => self.on_preset_renamed(&previous, key, &name),
             Event::PresetDeleted { key } => self.on_preset_deleted(&key),
             Event::PresetApplied { name, outcome, .. } => {
                 self.set_clean_image(outcome.image);
@@ -504,11 +507,6 @@ impl Ui {
         if let Some(Job::SendTone(name)) = job {
             self.set_clean_image(outcome.image);
             self.toast(&trf("Sent “{name}” to temp", &[("name", name)]));
-        } else if let Some(Job::RenamePatch(_)) = job {
-            let name = outcome.image.name();
-            tracing::info!(%name, attempts = outcome.attempts, "patch renamed");
-            self.adopt_image(outcome.image);
-            self.toast(&trf("Patch renamed to “{name}”", &[("name", &name)]));
         } else {
             self.on_write_verified(job, outcome);
         }
@@ -625,12 +623,12 @@ impl Ui {
                 ));
                 self.send(Command::ReadTemp, Job::ReadTemp);
             }
-            (Some(Job::RenamePatch(_)), _) => {
+            (Some(Job::RenamePreset(_)), _) => {
                 self.toast(&trf(
-                    "Could not rename the patch: {error}",
+                    "Could not rename the preset: {error}",
                     &[("error", &report::chain(error))],
                 ));
-                self.send(Command::ReadTemp, Job::ReadTemp);
+                self.send(Command::ListPresets, Job::ListPresets);
             }
             (Some(Job::BackupAmp(_)), _) => dialogs::show_error(
                 &self.window,
@@ -883,6 +881,7 @@ impl Ui {
         let chosen = self.chosen_entry().is_some();
         for (name, enabled) in [
             ("update-preset", writable && !busy && chosen),
+            ("rename-preset", !busy && chosen),
             ("delete-preset", !busy && chosen),
         ] {
             if let Some(action) = self
@@ -907,7 +906,7 @@ impl Ui {
                 action.set_enabled(enabled);
             }
         }
-        for name in ["save-preset", "reload", "rename-patch"] {
+        for name in ["save-preset", "reload"] {
             if let Some(action) = self
                 .window
                 .lookup_action(name)

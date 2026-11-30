@@ -84,15 +84,16 @@ pub fn ask_preset_name(
     entry.grab_focus();
 }
 
-pub fn ask_patch_name(
+pub fn ask_preset_rename(
     parent: &impl IsA<gtk::Widget>,
     current: &str,
+    taken: Vec<String>,
     on_name: impl Fn(String) + 'static,
 ) {
     let dialog = adw::AlertDialog::new(
-        Some(&tr("Rename Patch")),
+        Some(&tr("Rename Preset")),
         Some(&tr(
-            "The name is written to the current sound on the amp. Amp channels are not changed.",
+            "Renames the preset on this computer. The amp is not changed.",
         )),
     );
     let entry = patch_name_entry(current, true);
@@ -113,15 +114,30 @@ pub fn ask_patch_name(
     dialog.set_default_response(Some("rename"));
     dialog.set_close_response("cancel");
     let current = current.to_owned();
+    let clashes = move |name: &str| taken.iter().any(|other| other.eq_ignore_ascii_case(name));
+    let sync_clashes = clashes.clone();
     let accepted = move |name: &str| {
-        !name.trim().is_empty() && name != current && validate_patch_name(name).is_ok()
+        !name.trim().is_empty()
+            && name != current
+            && validate_patch_name(name).is_ok()
+            && !clashes(name)
     };
     let sync_dialog = dialog.clone();
     let sync_accepted = accepted.clone();
     let sync = move |entry: &gtk::Entry| {
-        show_name_hint(entry, &hint);
+        let valid = show_name_hint(entry, &hint);
         let text = entry.text();
-        sync_dialog.set_response_enabled("rename", sync_accepted(text.trim_end()));
+        let name = text.trim_end();
+        if valid && sync_clashes(name) {
+            entry.add_css_class("error");
+            hint.remove_css_class("dim-label");
+            hint.add_css_class("error");
+            hint.set_text(&trf(
+                "A preset named “{name}” already exists.",
+                &[("name", name)],
+            ));
+        }
+        sync_dialog.set_response_enabled("rename", sync_accepted(name));
     };
     sync(&entry);
     entry.connect_changed(sync);
@@ -520,7 +536,6 @@ pub fn shortcuts(parent: &impl IsA<gtk::Widget>) {
             tr("Amp"),
             vec![
                 (tr("Reload From Amp"), "<Control>r"),
-                (tr("Rename Patch"), "F2"),
                 (tr("Save to Channel"), "<Control><Shift>s"),
             ],
         ),

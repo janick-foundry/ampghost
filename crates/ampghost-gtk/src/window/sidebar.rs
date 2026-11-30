@@ -101,6 +101,12 @@ pub(super) fn build_sidebar() -> (gtk::Box, gtk::SearchEntry, gtk::ListBox) {
         .action_name("win.update-preset")
         .hexpand(true)
         .build();
+    let rename_button = gtk::Button::builder()
+        .label(tr("Rename…"))
+        .tooltip_text(tr("Rename the Selected Preset"))
+        .action_name("win.rename-preset")
+        .hexpand(true)
+        .build();
     let delete_button = gtk::Button::builder()
         .label(tr("Delete"))
         .tooltip_text(tr("Delete the Selected Preset"))
@@ -114,6 +120,7 @@ pub(super) fn build_sidebar() -> (gtk::Box, gtk::SearchEntry, gtk::ListBox) {
         .build();
     preset_buttons.append(&save_button);
     preset_buttons.append(&update_button);
+    preset_buttons.append(&rename_button);
     preset_buttons.append(&delete_button);
     let sidebar = gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
@@ -241,6 +248,47 @@ impl Ui {
                 Job::UpdatePreset(name),
             );
         });
+    }
+
+    pub(super) fn prompt_rename_preset(self: &Rc<Self>) {
+        if self.is_busy() {
+            return;
+        }
+        let Some(entry) = self.chosen_entry() else {
+            return;
+        };
+        let taken = self
+            .model
+            .borrow()
+            .presets
+            .iter()
+            .filter(|other| other.key != entry.key)
+            .map(|other| other.name.clone())
+            .collect();
+        let ui = Rc::clone(self);
+        dialogs::ask_preset_rename(&self.window, &entry.name, taken, move |name| {
+            if ui.is_busy() {
+                return;
+            }
+            ui.send(
+                Command::RenamePreset {
+                    key: entry.key.clone(),
+                    name: name.clone(),
+                },
+                Job::RenamePreset(name),
+            );
+        });
+    }
+
+    pub(super) fn on_preset_renamed(&self, previous: &str, key: String, name: &str) {
+        {
+            let mut model = self.model.borrow_mut();
+            if model.chosen_preset.as_deref() == Some(previous) {
+                model.chosen_preset = Some(key);
+            }
+        }
+        self.toast(&trf("Renamed preset to “{name}”", &[("name", name)]));
+        self.send(Command::ListPresets, Job::ListPresets);
     }
 
     pub(super) fn prompt_delete_preset(self: &Rc<Self>) {

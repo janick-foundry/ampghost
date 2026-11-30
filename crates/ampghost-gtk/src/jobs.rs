@@ -18,11 +18,11 @@ pub enum Job {
     ReadTemp,
     WriteParams,
     WriteChain { undo: bool },
-    RenamePatch(String),
     Switch(Channel),
     Backup(FollowUp),
     SavePreset,
     UpdatePreset(String),
+    RenamePreset(String),
     DeletePreset(String),
     ApplyPreset(String),
     PutBack,
@@ -50,13 +50,13 @@ impl Job {
             Self::WriteParams => tr("Writing…"),
             Self::WriteChain { undo: false } => tr("Changing signal chain…"),
             Self::WriteChain { undo: true } => tr("Undoing chain change…"),
-            Self::RenamePatch(name) => trf("Renaming patch to “{name}”…", &[("name", name)]),
             Self::Switch(channel) => {
                 trf("Switching to {channel}…", &[("channel", channel.label())])
             }
             Self::Backup(_) => tr("Backing up current sound…"),
             Self::SavePreset => tr("Saving preset…"),
             Self::UpdatePreset(name) => trf("Updating “{name}”…", &[("name", name)]),
+            Self::RenamePreset(name) => trf("Renaming to “{name}”…", &[("name", name)]),
             Self::DeletePreset(name) => trf("Deleting “{name}”…", &[("name", name)]),
             Self::ApplyPreset(name) => trf("Applying “{name}”…", &[("name", name)]),
             Self::PutBack => tr("Putting your edits back…"),

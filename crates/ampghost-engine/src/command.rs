@@ -47,7 +47,6 @@ pub enum Command {
     WriteTemp(PatchImage),
     WriteParams(Vec<ParamWrite>),
     WriteChain(u8),
-    WritePatchName(String),
     SwitchChannel(Channel),
     BackupTemp {
         key: String,
@@ -87,6 +86,10 @@ pub enum Command {
         key: String,
     },
     UpdatePreset {
+        key: String,
+        name: String,
+    },
+    RenamePreset {
         key: String,
         name: String,
     },
@@ -294,6 +297,11 @@ pub enum Event {
         name: String,
     },
     PresetUpdated {
+        previous: String,
+        key: String,
+        name: String,
+    },
+    PresetRenamed {
         previous: String,
         key: String,
         name: String,
