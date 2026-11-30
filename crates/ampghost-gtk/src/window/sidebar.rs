@@ -95,10 +95,10 @@ pub(super) fn build_sidebar() -> (gtk::Box, gtk::SearchEntry, gtk::ListBox) {
         .css_classes(["suggested-action"])
         .hexpand(true)
         .build();
-    let update_button = gtk::Button::builder()
-        .label(tr("Update"))
-        .tooltip_text(tr("Update the Selected Preset with the Current Sound"))
-        .action_name("win.update-preset")
+    let edit_button = gtk::Button::builder()
+        .label(tr("Edit…"))
+        .tooltip_text(tr("Edit the Selected Preset"))
+        .action_name("win.edit-preset")
         .hexpand(true)
         .build();
     let delete_button = gtk::Button::builder()
@@ -113,7 +113,7 @@ pub(super) fn build_sidebar() -> (gtk::Box, gtk::SearchEntry, gtk::ListBox) {
         .css_classes(["linked"])
         .build();
     preset_buttons.append(&save_button);
-    preset_buttons.append(&update_button);
+    preset_buttons.append(&edit_button);
     preset_buttons.append(&delete_button);
     let sidebar = gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
@@ -179,16 +179,18 @@ impl Ui {
         });
     }
 
-    pub(super) fn on_preset_updated(&self, previous: &str, key: String, name: &str) {
+    pub(super) fn on_preset_edited(&self, previous: &str, key: String, replaced: bool) {
         {
             let mut model = self.model.borrow_mut();
-            let image = model.image.clone();
-            model.baseline = image;
+            if replaced {
+                let image = model.image.clone();
+                model.baseline = image;
+            }
             if model.chosen_preset.as_deref() == Some(previous) {
                 model.chosen_preset = Some(key);
             }
         }
-        self.toast(&trf("Updated preset “{name}”", &[("name", name)]));
+        self.toast(&tr("Preset saved"));
         self.send(Command::ListPresets, Job::ListPresets);
     }
 
@@ -222,24 +224,31 @@ impl Ui {
             .cloned()
     }
 
-    pub(super) fn prompt_update_preset(self: &Rc<Self>) {
-        if !self.can_write() || self.is_busy() {
+    pub(super) fn prompt_edit_preset(self: &Rc<Self>) {
+        if self.is_busy() {
             return;
         }
         let Some(entry) = self.chosen_entry() else {
             return;
         };
+        let taken = self
+            .model
+            .borrow()
+            .presets
+            .iter()
+            .filter(|other| other.key != entry.key)
+            .map(|other| other.name.clone())
+            .collect();
         let ui = Rc::clone(self);
-        let title = entry.name.clone();
-        dialogs::confirm_update(&self.window, &title, move |name| {
-            ui.flush_writes_now();
-            ui.send(
-                Command::UpdatePreset {
-                    key: entry.key.clone(),
-                    name: name.clone(),
-                },
-                Job::UpdatePreset(name),
-            );
+        dialogs::edit_preset(&self.window, &entry, taken, self.can_write(), move |edit| {
+            if ui.is_busy() || (edit.replace_sound && !ui.can_write()) {
+                return;
+            }
+            if edit.replace_sound {
+                ui.flush_writes_now();
+            }
+            let name = edit.name.clone();
+            ui.send(Command::EditPreset(edit), Job::EditPreset(name));
         });
     }
 

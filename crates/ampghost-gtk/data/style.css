@@ -209,6 +209,13 @@
   font-weight: bold;
 }
 
+.channel-save-button {
+  min-height: 36px;
+  padding-left: 14px;
+  padding-right: 14px;
+  font-weight: bold;
+}
+
 .detail-list {
   background: none;
 }
@@ -267,4 +274,21 @@
 row.preset-row:hover .preset-apply,
 row.preset-row:focus-visible .preset-apply {
   opacity: 1;
+}
+
+.save-target-row .channel-button {
+  min-width: 64px;
+}
+
+.save-target-row .channel-button:checked {
+  background-color: var(--accent-bg-color);
+  color: var(--accent-fg-color);
+}
+
+.save-target-row .channel-button:checked:hover {
+  background-image: image(color-mix(in srgb, currentColor 10%, transparent));
+}
+
+.save-target-row .channel-button:checked:active {
+  background-image: image(color-mix(in srgb, currentColor 20%, transparent));
 }

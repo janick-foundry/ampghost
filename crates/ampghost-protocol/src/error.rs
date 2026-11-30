@@ -1,4 +1,5 @@
 use crate::address::Address;
+use crate::channel::Channel;
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
@@ -41,6 +42,8 @@ pub enum ProtocolError {
     InvalidName(String),
     #[error("write of {len} bytes at {address} is forbidden by the device profile")]
     WriteForbidden { address: Address, len: usize },
+    #[error("channel {0} cannot be saved to on this model")]
+    NotStoreTarget(Channel),
     #[error("stored patch row {0} does not exist")]
     UnknownPatchRow(u8),
     #[error("chain pattern {pattern} is not one of the {count} official chain patterns")]

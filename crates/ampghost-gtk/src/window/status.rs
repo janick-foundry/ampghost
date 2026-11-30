@@ -69,7 +69,9 @@ pub(super) fn build_header() -> Header {
     (header, title, status_label, light, reveal)
 }
 
-pub(super) fn build_channels() -> (adw::Clamp, Vec<(Channel, gtk::Button)>) {
+pub(super) type Channels = (adw::Clamp, Vec<(Channel, gtk::Button)>, gtk::Button);
+
+pub(super) fn build_channels() -> Channels {
     let channel_row = gtk::Box::builder()
         .orientation(gtk::Orientation::Horizontal)
         .homogeneous(true)
@@ -100,7 +102,22 @@ pub(super) fn build_channels() -> (adw::Clamp, Vec<(Channel, gtk::Button)>) {
             .css_classes(["heading"])
             .build(),
     );
-    section.append(&channel_row);
+    let save_content = adw::ButtonContent::builder()
+        .icon_name("document-save-symbolic")
+        .label(tr("Save to Channel…"))
+        .build();
+    let save_button = gtk::Button::builder()
+        .child(&save_content)
+        .action_name("win.save-to-channel")
+        .css_classes(["channel-save-button"])
+        .build();
+    let row = gtk::Box::builder()
+        .orientation(gtk::Orientation::Horizontal)
+        .spacing(28)
+        .build();
+    row.append(&channel_row);
+    row.append(&save_button);
+    section.append(&row);
     let clamp = adw::Clamp::builder()
         .maximum_size(params_view::CONTENT_WIDTH)
         .tightening_threshold(params_view::CONTENT_TIGHTENING)
@@ -108,7 +125,7 @@ pub(super) fn build_channels() -> (adw::Clamp, Vec<(Channel, gtk::Button)>) {
         .margin_bottom(4)
         .child(&section)
         .build();
-    (clamp, channel_buttons)
+    (clamp, channel_buttons, save_button)
 }
 
 impl Ui {
@@ -189,8 +206,32 @@ impl Ui {
                 "Reloading {channel} by switching away and back…",
                 &[("channel", channel.label())],
             ),
+            Stage::BackingUpChannel {
+                channel,
+                done,
+                total,
+            } => trf(
+                "Backing up {channel}… {done} of {total}",
+                &[
+                    ("channel", channel.label()),
+                    ("done", &done.to_string()),
+                    ("total", &total.to_string()),
+                ],
+            ),
+            Stage::BackingUpTemp => tr("Backing up current sound…"),
+            Stage::StoringChannel { channel } => {
+                trf("Saving to {channel}…", &[("channel", channel.label())])
+            }
+            Stage::PreparingStore { channel } => trf(
+                "Waiting for the Katana before saving to {channel}…",
+                &[("channel", channel.label())],
+            ),
+            Stage::CheckingChannel { channel, .. } => {
+                trf("Checking {channel}…", &[("channel", channel.label())])
+            }
         };
         tracing::info!(?stage, "progress");
+        self.show_store_stage(stage);
         self.show_status_now(&text);
     }
 
@@ -208,29 +249,6 @@ impl Ui {
         dialogs::confirm_switch(&self.window, channel, move |choice| match choice {
             SwitchChoice::Switch => ui.switch_now(channel),
             SwitchChoice::SaveFirst => ui.prompt_save_preset(Some(channel)),
-        });
-    }
-
-    pub(super) fn prompt_rename_patch(self: &Rc<Self>) {
-        if !self.can_write() || self.is_busy() {
-            return;
-        }
-        let current = self
-            .model
-            .borrow()
-            .image
-            .as_ref()
-            .map_or_default(PatchImage::name);
-        let ui = Rc::clone(self);
-        dialogs::ask_patch_name(&self.window, &current, move |name| {
-            if !ui.can_write() || ui.is_busy() {
-                return;
-            }
-            ui.flush_writes_now();
-            ui.send(
-                Command::WritePatchName(name.clone()),
-                Job::RenamePatch(name),
-            );
         });
     }
 

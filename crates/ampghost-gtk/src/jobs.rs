@@ -18,11 +18,10 @@ pub enum Job {
     ReadTemp,
     WriteParams,
     WriteChain { undo: bool },
-    RenamePatch(String),
     Switch(Channel),
     Backup(FollowUp),
     SavePreset,
-    UpdatePreset(String),
+    EditPreset(String),
     DeletePreset(String),
     ApplyPreset(String),
     PutBack,
@@ -31,6 +30,11 @@ pub enum Job {
     SaveTone(String),
     SendTone(String),
     ExportPresets(PathBuf),
+    ReadStoredName(Channel),
+    BackupChannel { channel: Channel, name: String },
+    StoreChannel(Channel),
+    CheckChannel(Channel),
+    RestoreChannel(Channel),
 }
 
 impl Job {
@@ -45,13 +49,12 @@ impl Job {
             Self::WriteParams => tr("Writing…"),
             Self::WriteChain { undo: false } => tr("Changing signal chain…"),
             Self::WriteChain { undo: true } => tr("Undoing chain change…"),
-            Self::RenamePatch(name) => trf("Renaming patch to “{name}”…", &[("name", name)]),
             Self::Switch(channel) => {
                 trf("Switching to {channel}…", &[("channel", channel.label())])
             }
             Self::Backup(_) => tr("Backing up current sound…"),
             Self::SavePreset => tr("Saving preset…"),
-            Self::UpdatePreset(name) => trf("Updating “{name}”…", &[("name", name)]),
+            Self::EditPreset(name) => trf("Saving preset “{name}”…", &[("name", name)]),
             Self::DeletePreset(name) => trf("Deleting “{name}”…", &[("name", name)]),
             Self::ApplyPreset(name) => trf("Applying “{name}”…", &[("name", name)]),
             Self::PutBack => tr("Putting your edits back…"),
@@ -59,6 +62,21 @@ impl Job {
             Self::SaveTone(name) => trf("Saving “{name}”…", &[("name", name)]),
             Self::SendTone(name) => trf("Sending “{name}” to temp…", &[("name", name)]),
             Self::ExportPresets(_) => tr("Exporting presets…"),
+            Self::ReadStoredName(channel) => {
+                trf("Reading {channel}…", &[("channel", channel.label())])
+            }
+            Self::BackupChannel { channel, .. } => {
+                trf("Backing up {channel}…", &[("channel", channel.label())])
+            }
+            Self::StoreChannel(channel) => {
+                trf("Saving to {channel}…", &[("channel", channel.label())])
+            }
+            Self::CheckChannel(channel) => {
+                trf("Checking {channel}…", &[("channel", channel.label())])
+            }
+            Self::RestoreChannel(channel) => {
+                trf("Restoring {channel}…", &[("channel", channel.label())])
+            }
             Self::ListPresets => String::new(),
         }
     }

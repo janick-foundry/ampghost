@@ -1,11 +1,14 @@
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 use adw::prelude::*;
 use ampghost_engine::{
     AmpSwitch, Command, DetectReport, EngineError, EngineHandle, Envelope, Event, ParamWrite,
-    WriteOutcome, apply_param_writes,
+    SwitchOutcome, WriteOutcome, apply_param_writes,
 };
 use ampghost_params::ParamTable;
 use ampghost_protocol::{
@@ -28,6 +31,7 @@ mod detail;
 mod model;
 mod sidebar;
 mod status;
+mod store;
 mod transfer;
 
 use chain::{Card, build_blocks_row, chain_picker};
@@ -47,6 +51,12 @@ pub struct Ui {
     status_label: gtk::Label,
     light: gtk::Box,
     channel_buttons: Vec<(Channel, gtk::Button)>,
+    save_button: gtk::Button,
+    backups_dir: PathBuf,
+    cancel: Arc<AtomicBool>,
+    save_cancelled: Cell<bool>,
+    save_dialog: RefCell<Option<store::SaveDialog>>,
+    progress: RefCell<Option<store::Progress>>,
     stack: gtk::Stack,
     status_page: adw::StatusPage,
     retry_button: gtk::Button,
@@ -81,7 +91,7 @@ pub fn present(app: &adw::Application) -> Result<()> {
     let table = ampghost_params::table().context("loading the parameter table")?;
     let bridge = bridge::start()?;
     tracing::info!(data = %bridge.data_dir.display(), "engine started");
-    let ui = Ui::build(app, table, bridge.handle);
+    let ui = Ui::build(app, table, bridge.handle, bridge.backups_dir, bridge.cancel);
     install_actions(app, &ui);
     pump_events(&ui, bridge.events);
     let shutdown_ui = Rc::clone(&ui);
@@ -122,13 +132,21 @@ fn install_actions(app: &adw::Application, ui: &Rc<Ui>) {
         "reconnect",
         Box::new(|ui| ui.send(Command::Detect, Job::Detect)),
     );
-    simple("rename-patch", Box::new(Ui::prompt_rename_patch));
+    simple("save-to-channel", Box::new(Ui::prompt_save_to_channel));
+    let show_backup = gio::SimpleAction::new("show-backup", Some(glib::VariantTy::STRING));
+    let show_ui = Rc::clone(ui);
+    show_backup.connect_activate(move |_, parameter| {
+        if let Some(key) = parameter.and_then(glib::Variant::get::<String>) {
+            show_ui.show_backup(&key);
+        }
+    });
+    ui.window.add_action(&show_backup);
     simple("put-back-edits", Box::new(|ui| ui.put_back_edits()));
     simple("backup-amp", Box::new(Ui::choose_backup_file));
     simple("import-tone", Box::new(Ui::choose_tone_file));
     simple("export-presets", Box::new(Ui::prompt_export));
     simple("save-preset", Box::new(|ui| ui.prompt_save_preset(None)));
-    simple("update-preset", Box::new(Ui::prompt_update_preset));
+    simple("edit-preset", Box::new(Ui::prompt_edit_preset));
     simple("delete-preset", Box::new(Ui::prompt_delete_preset));
     simple(
         "search",
@@ -189,8 +207,8 @@ fn install_actions(app: &adw::Application, ui: &Rc<Ui>) {
     quit.connect_activate(move |_, _| quit_ui.window.close());
     app.add_action(&quit);
     app.set_accels_for_action("win.reload", &["<Control>r"]);
-    app.set_accels_for_action("win.rename-patch", &["F2"]);
     app.set_accels_for_action("win.save-preset", &["<Control>s"]);
+    app.set_accels_for_action("win.save-to-channel", &["<Control><Shift>s"]);
     app.set_accels_for_action("win.search", &["<Control>f"]);
     app.set_accels_for_action("app.quit", &["<Control>q"]);
     app.set_accels_for_action("window.close", &["<Control>w"]);
@@ -201,7 +219,6 @@ fn main_menu() -> gio::Menu {
     let menu = gio::Menu::new();
     let amp = gio::Menu::new();
     amp.append(Some(&tr("Reload From Amp")), Some("win.reload"));
-    amp.append(Some(&tr("Rename Patch…")), Some("win.rename-patch"));
     amp.append(Some(&tr("Reconnect")), Some("win.reconnect"));
     menu.append_section(None, &amp);
     let files = gio::Menu::new();
@@ -224,9 +241,15 @@ const WINDOW_MIN_WIDTH: i32 = 960;
 const WINDOW_MIN_HEIGHT: i32 = 600;
 
 impl Ui {
-    fn build(app: &adw::Application, table: &'static ParamTable, engine: EngineHandle) -> Rc<Self> {
+    fn build(
+        app: &adw::Application,
+        table: &'static ParamTable,
+        engine: EngineHandle,
+        backups_dir: PathBuf,
+        cancel: Arc<AtomicBool>,
+    ) -> Rc<Self> {
         let (header, title, status_label, light, content_toggle) = build_header();
-        let (channel_section, channel_buttons) = build_channels();
+        let (channel_section, channel_buttons, save_button) = build_channels();
         let (sidebar, preset_search, preset_list) = build_sidebar();
         let chain_picker = chain_picker(table);
         let (chain, chain_box, output, extras_box) = build_blocks_row(&chain_picker);
@@ -271,6 +294,12 @@ impl Ui {
             status_label,
             light,
             channel_buttons,
+            save_button,
+            backups_dir,
+            cancel,
+            save_cancelled: Cell::new(false),
+            save_dialog: RefCell::new(None),
+            progress: RefCell::new(None),
             stack,
             status_page,
             retry_button,
@@ -386,30 +415,7 @@ impl Ui {
             }
             Event::WriteVerified(outcome) => self.on_verified(job.as_ref(), outcome),
             Event::ChainWritten(outcome) => self.on_chain_written(job.as_ref(), outcome),
-            Event::ChannelSwitched(outcome) => {
-                self.model.borrow_mut().channel = Some(outcome.channel);
-                self.set_clean_image(outcome.temp);
-                let text = if outcome.reloaded {
-                    trf(
-                        "Reloaded {channel} from the amp",
-                        &[("channel", outcome.channel.label())],
-                    )
-                } else if outcome.attempts > 1 {
-                    trf(
-                        "Switched to {channel} after {attempts} attempts",
-                        &[
-                            ("channel", outcome.channel.label()),
-                            ("attempts", &outcome.attempts.to_string()),
-                        ],
-                    )
-                } else {
-                    trf(
-                        "Switched to {channel}",
-                        &[("channel", outcome.channel.label())],
-                    )
-                };
-                self.toast(&text);
-            }
+            Event::ChannelSwitched(outcome) => self.on_channel_switched(outcome),
             Event::BackupSaved { key, image } => {
                 self.set_image(image);
                 if let Some(Job::Backup(follow_up)) = job {
@@ -423,11 +429,12 @@ impl Ui {
                 tracing::info!(%key, "restored to temp");
             }
             Event::PresetSaved { name, .. } => self.on_saved(job.as_ref(), &name),
-            Event::PresetUpdated {
+            Event::PresetEdited {
                 previous,
                 key,
-                name,
-            } => self.on_preset_updated(&previous, key, &name),
+                replaced,
+                ..
+            } => self.on_preset_edited(&previous, key, replaced),
             Event::PresetDeleted { key } => self.on_preset_deleted(&key),
             Event::PresetApplied { name, outcome, .. } => {
                 self.set_clean_image(outcome.image);
@@ -453,6 +460,12 @@ impl Ui {
                 }
             }
             Event::LivesetEncoded { text, patches } => self.on_liveset(job.as_ref(), text, patches),
+            event @ (Event::StoredName { .. }
+            | Event::ChannelBackedUp { .. }
+            | Event::StoreStarted(_)
+            | Event::ChannelStored(_)
+            | Event::ChannelChecked(_)
+            | Event::ChannelRestored(_)) => self.on_store_event(job.as_ref(), event),
             Event::ShutDown => {}
         }
         if ended {
@@ -460,15 +473,35 @@ impl Ui {
         }
     }
 
+    fn on_channel_switched(&self, outcome: SwitchOutcome) {
+        self.model.borrow_mut().channel = Some(outcome.channel);
+        self.set_clean_image(outcome.temp);
+        let text = if outcome.reloaded {
+            trf(
+                "Reloaded {channel} from the amp",
+                &[("channel", outcome.channel.label())],
+            )
+        } else if outcome.attempts > 1 {
+            trf(
+                "Switched to {channel} after {attempts} attempts",
+                &[
+                    ("channel", outcome.channel.label()),
+                    ("attempts", &outcome.attempts.to_string()),
+                ],
+            )
+        } else {
+            trf(
+                "Switched to {channel}",
+                &[("channel", outcome.channel.label())],
+            )
+        };
+        self.toast(&text);
+    }
+
     fn on_verified(&self, job: Option<&Job>, outcome: WriteOutcome) {
         if let Some(Job::SendTone(name)) = job {
             self.set_clean_image(outcome.image);
             self.toast(&trf("Sent “{name}” to temp", &[("name", name)]));
-        } else if let Some(Job::RenamePatch(_)) = job {
-            let name = outcome.image.name();
-            tracing::info!(%name, attempts = outcome.attempts, "patch renamed");
-            self.adopt_image(outcome.image);
-            self.toast(&trf("Patch renamed to “{name}”", &[("name", &name)]));
         } else {
             self.on_write_verified(job, outcome);
         }
@@ -521,10 +554,14 @@ impl Ui {
         self.drop_pending_writes("amp detected");
         if supported {
             self.send(Command::ReadTemp, Job::ReadTemp);
+            self.check_interrupted_save();
         }
     }
 
     fn on_failed(self: &Rc<Self>, job: Option<Job>, error: &EngineError) {
+        if self.on_store_failed(job.as_ref(), error) {
+            return;
+        }
         if error.is_disconnect() {
             tracing::info!(
                 ?job,
@@ -581,12 +618,12 @@ impl Ui {
                 ));
                 self.send(Command::ReadTemp, Job::ReadTemp);
             }
-            (Some(Job::RenamePatch(_)), _) => {
+            (Some(Job::EditPreset(_)), _) => {
                 self.toast(&trf(
-                    "Could not rename the patch: {error}",
+                    "Could not save the preset: {error}",
                     &[("error", &report::chain(error))],
                 ));
-                self.send(Command::ReadTemp, Job::ReadTemp);
+                self.send(Command::ListPresets, Job::ListPresets);
             }
             (Some(Job::BackupAmp(_)), _) => dialogs::show_error(
                 &self.window,
@@ -838,7 +875,7 @@ impl Ui {
         self.preset_list.set_sensitive(writable && !busy);
         let chosen = self.chosen_entry().is_some();
         for (name, enabled) in [
-            ("update-preset", writable && !busy && chosen),
+            ("edit-preset", !busy && chosen),
             ("delete-preset", !busy && chosen),
         ] {
             if let Some(action) = self
@@ -863,7 +900,7 @@ impl Ui {
                 action.set_enabled(enabled);
             }
         }
-        for name in ["save-preset", "reload", "rename-patch"] {
+        for name in ["save-preset", "reload"] {
             if let Some(action) = self
                 .window
                 .lookup_action(name)
@@ -879,6 +916,7 @@ impl Ui {
         {
             action.set_enabled(!busy);
         }
+        self.refresh_save_action(writable, busy);
         self.sidebar.set_sensitive(true);
         self.refresh_light();
         self.refresh_chain_picker();
