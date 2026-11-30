@@ -52,32 +52,26 @@ impl SaveState {
         let (text, failed) = match (choice, state) {
             (None, _) => (tr("Choose a channel to save to."), false),
             (Some(_), None | Some(NameState::Loading)) => (tr("Loading…"), false),
-            (Some(channel), Some(NameState::Known(name))) => {
+            (Some(_), Some(NameState::Known(name))) => {
                 let name = name.trim_end().to_owned();
                 let shown = if name.is_empty() {
                     tr("(no name)")
                 } else {
                     name
                 };
-                (
-                    trf(
-                        "Now stored in {channel}: {name}",
-                        &[("channel", channel.label()), ("name", &shown)],
-                    ),
-                    false,
-                )
+                (trf("Replaces: {name}", &[("name", &shown)]), false)
             }
             (Some(_), Some(NameState::Failed)) => (tr("Could not read the channel name."), true),
         };
         self.stored.set_text(&text);
         self.retry.set_visible(failed);
         let label = choice.map_or_else(
-            || tr("Overwrite"),
-            |channel| trf("Overwrite {channel}", &[("channel", channel.label())]),
+            || tr("Save"),
+            |channel| trf("Save to {channel}", &[("channel", channel.label())]),
         );
-        self.dialog.set_response_label("overwrite", &label);
+        self.dialog.set_response_label("save", &label);
         self.dialog
-            .set_response_enabled("overwrite", self.ready().is_some() && self.name_ok.get());
+            .set_response_enabled("save", self.ready().is_some() && self.name_ok.get());
     }
 }
 
@@ -94,15 +88,15 @@ impl SaveDialog {
 
 fn save_alert() -> adw::AlertDialog {
     let dialog = adw::AlertDialog::new(
-        Some(&tr("Save Sound to a Channel?")),
+        Some(&tr("Save to Channel")),
         Some(&tr(
-            "The chosen channel on the Katana is permanently overwritten with the current sound. Its previous content is backed up automatically right before the write.",
+            "Saves the current sound to the selected channel on your Katana. The previous sound is backed up first, so you can always restore it.",
         )),
     );
     dialog.set_prefer_wide_layout(true);
-    dialog.add_responses(&[("cancel", &tr("Cancel")), ("overwrite", &tr("Overwrite"))]);
-    dialog.set_response_appearance("overwrite", adw::ResponseAppearance::Destructive);
-    dialog.set_default_response(Some("cancel"));
+    dialog.add_responses(&[("cancel", &tr("Cancel")), ("save", &tr("Save"))]);
+    dialog.set_response_appearance("save", adw::ResponseAppearance::Suggested);
+    dialog.set_default_response(Some("save"));
     dialog.set_close_response("cancel");
     dialog
 }
@@ -142,14 +136,6 @@ fn save_content(
     }
     content.append(&state.stored);
     content.append(&state.retry);
-    content.append(
-        &gtk::Label::builder()
-            .label(tr("This cannot be undone except by restoring the backup."))
-            .xalign(0.0)
-            .wrap(true)
-            .css_classes(["warning"])
-            .build(),
-    );
     content
 }
 
@@ -600,7 +586,11 @@ impl Ui {
             dialog: dialog.clone(),
             selected: Cell::new(None),
             names: RefCell::new(BTreeMap::new()),
-            stored: gtk::Label::builder().xalign(0.0).wrap(true).build(),
+            stored: gtk::Label::builder()
+                .xalign(0.0)
+                .wrap(true)
+                .css_classes(["dim-label"])
+                .build(),
             retry: gtk::Button::builder()
                 .label(tr("Try Again"))
                 .halign(gtk::Align::Start)
@@ -636,12 +626,14 @@ impl Ui {
         *self.save_dialog.borrow_mut() = Some(SaveDialog {
             state: Rc::clone(&state),
         });
-        if let Some(button) = preselect {
+        if let Some(button) = preselect.as_ref() {
             button.set_active(true);
         }
         state.sync();
         dialog.present(Some(&self.window));
-        entry.grab_focus();
+        if let Some(button) = preselect {
+            button.grab_focus();
+        }
     }
 
     fn target_row(
@@ -704,7 +696,7 @@ impl Ui {
         let response_entry = entry.clone();
         let response_state = Rc::clone(state);
         state.dialog.connect_response(None, move |_, response| {
-            if response != "overwrite" {
+            if response != "save" {
                 tracing::info!("save to channel dismissed, nothing sent");
                 return;
             }

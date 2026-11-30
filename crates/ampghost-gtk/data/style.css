@@ -272,3 +272,16 @@ row.preset-row:focus-visible .preset-apply {
 .save-target-row .channel-button {
   min-width: 64px;
 }
+
+.save-target-row .channel-button:checked {
+  background-color: var(--accent-bg-color);
+  color: var(--accent-fg-color);
+}
+
+.save-target-row .channel-button:checked:hover {
+  background-image: image(color-mix(in srgb, currentColor 10%, transparent));
+}
+
+.save-target-row .channel-button:checked:active {
+  background-image: image(color-mix(in srgb, currentColor 20%, transparent));
+}
