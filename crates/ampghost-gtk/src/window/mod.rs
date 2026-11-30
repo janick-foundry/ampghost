@@ -146,8 +146,7 @@ fn install_actions(app: &adw::Application, ui: &Rc<Ui>) {
     simple("import-tone", Box::new(Ui::choose_tone_file));
     simple("export-presets", Box::new(Ui::prompt_export));
     simple("save-preset", Box::new(|ui| ui.prompt_save_preset(None)));
-    simple("update-preset", Box::new(Ui::prompt_update_preset));
-    simple("rename-preset", Box::new(Ui::prompt_rename_preset));
+    simple("edit-preset", Box::new(Ui::prompt_edit_preset));
     simple("delete-preset", Box::new(Ui::prompt_delete_preset));
     simple(
         "search",
@@ -430,16 +429,12 @@ impl Ui {
                 tracing::info!(%key, "restored to temp");
             }
             Event::PresetSaved { name, .. } => self.on_saved(job.as_ref(), &name),
-            Event::PresetUpdated {
+            Event::PresetEdited {
                 previous,
                 key,
-                name,
-            } => self.on_preset_updated(&previous, key, &name),
-            Event::PresetRenamed {
-                previous,
-                key,
-                name,
-            } => self.on_preset_renamed(&previous, key, &name),
+                replaced,
+                ..
+            } => self.on_preset_edited(&previous, key, replaced),
             Event::PresetDeleted { key } => self.on_preset_deleted(&key),
             Event::PresetApplied { name, outcome, .. } => {
                 self.set_clean_image(outcome.image);
@@ -623,9 +618,9 @@ impl Ui {
                 ));
                 self.send(Command::ReadTemp, Job::ReadTemp);
             }
-            (Some(Job::RenamePreset(_)), _) => {
+            (Some(Job::EditPreset(_)), _) => {
                 self.toast(&trf(
-                    "Could not rename the preset: {error}",
+                    "Could not save the preset: {error}",
                     &[("error", &report::chain(error))],
                 ));
                 self.send(Command::ListPresets, Job::ListPresets);
@@ -880,8 +875,7 @@ impl Ui {
         self.preset_list.set_sensitive(writable && !busy);
         let chosen = self.chosen_entry().is_some();
         for (name, enabled) in [
-            ("update-preset", writable && !busy && chosen),
-            ("rename-preset", !busy && chosen),
+            ("edit-preset", !busy && chosen),
             ("delete-preset", !busy && chosen),
         ] {
             if let Some(action) = self

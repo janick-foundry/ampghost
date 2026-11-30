@@ -17,8 +17,8 @@ use ampghost_store::{
 
 use crate::clock::Clock;
 use crate::command::{
-    ChainOutcome, Command, DetectReport, Event, ParamWrite, PendingStore, PresetEntry, Stage,
-    StoreReport, StoredCheck, SwitchOutcome, WriteOutcome,
+    ChainOutcome, Command, DetectReport, Event, ParamWrite, PendingStore, PresetEdit, PresetEntry,
+    Stage, StoreReport, StoredCheck, SwitchOutcome, WriteOutcome,
 };
 use crate::error::EngineError;
 use crate::session::Session;
@@ -274,8 +274,7 @@ impl Engine {
             Command::SaveImportedPreset { name, image } => self.save_imported_preset(name, image),
             Command::ExportLiveset { keys, name } => self.export_liveset(&keys, &name),
             Command::ApplyPreset { key } => self.apply_preset(key, sink),
-            Command::UpdatePreset { key, name } => self.update_preset(key, name),
-            Command::RenamePreset { key, name } => self.rename_preset(key, name),
+            Command::EditPreset(edit) => self.edit_preset(edit),
             Command::DeletePreset { key } => {
                 validate_key(&key)?;
                 self.presets.delete(&key)?;
@@ -937,60 +936,50 @@ impl Engine {
         })
     }
 
-    fn update_preset(&mut self, previous: String, name: String) -> Result<Event, EngineError> {
+    fn edit_preset(&mut self, edit: PresetEdit) -> Result<Event, EngineError> {
+        let PresetEdit {
+            key: previous,
+            name,
+            patch_name,
+            replace_sound,
+        } = edit;
         validate_key(&previous)?;
-        let existing = String::from_utf8(self.presets.read(&previous)?)
+        let text = String::from_utf8(self.presets.read(&previous)?)
             .map_err(|_| EngineError::PresetEncoding)?;
-        let created = read_preset_summary(&existing)
-            .map_or_else(|_| self.clock.timestamp(), |summary| summary.created);
         let key = preset_key(&name)?;
         if key != previous && self.presets.list()?.contains(&key) {
             return Err(StoreError::AlreadyExists(key).into());
         }
-        let session = self.session()?;
-        let profile = session.profile()?;
-        let mut image = session.read_temp()?;
-        ampghost_params::conform_to_official(&mut image)?;
-        let preset = Preset::new(name.clone(), profile.name, created, image)?;
+        let connected = self
+            .session
+            .as_ref()
+            .and_then(|session| session.profile().ok());
+        let profile = connected.unwrap_or(&KATANA_50_MK2);
+        let existing = decode_preset(&text, &profile.patch_layout, profile.temp_patch)?;
+        let (mut image, model) = if replace_sound {
+            let session = self.session()?;
+            let profile = session.profile()?;
+            let mut image = session.read_temp()?;
+            ampghost_params::conform_to_official(&mut image)?;
+            (image, profile.name.to_owned())
+        } else {
+            (existing.image, existing.model)
+        };
+        if let Some(patch_name) = patch_name.as_deref() {
+            image.set_name(patch_name)?;
+        }
+        let preset = Preset::new(name.clone(), model, existing.created, image)?;
         let text = encode_preset(&preset, profile.temp_patch)?;
         self.presets.write(&key, text.as_bytes())?;
         if key != previous {
             self.presets.delete(&previous)?;
         }
-        Ok(Event::PresetUpdated {
+        tracing::info!(%previous, %key, %name, ?patch_name, replace_sound, "preset edited");
+        Ok(Event::PresetEdited {
             previous,
             key,
             name,
-        })
-    }
-
-    fn rename_preset(&mut self, previous: String, name: String) -> Result<Event, EngineError> {
-        validate_key(&previous)?;
-        let text = String::from_utf8(self.presets.read(&previous)?)
-            .map_err(|_| EngineError::PresetEncoding)?;
-        let profile = self
-            .session
-            .as_ref()
-            .and_then(|session| session.profile().ok())
-            .unwrap_or(&KATANA_50_MK2);
-        let preset = decode_preset(&text, &profile.patch_layout, profile.temp_patch)?;
-        let key = preset_key(&name)?;
-        if key != previous && self.presets.list()?.contains(&key) {
-            return Err(StoreError::AlreadyExists(key).into());
-        }
-        let mut image = preset.image;
-        image.set_name(&name)?;
-        let renamed = Preset::new(name.clone(), preset.model, preset.created, image)?;
-        let text = encode_preset(&renamed, profile.temp_patch)?;
-        self.presets.write(&key, text.as_bytes())?;
-        if key != previous {
-            self.presets.delete(&previous)?;
-        }
-        tracing::info!(%previous, %key, %name, "preset renamed");
-        Ok(Event::PresetRenamed {
-            previous,
-            key,
-            name,
+            replaced: replace_sound,
         })
     }
 

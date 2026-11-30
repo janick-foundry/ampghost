@@ -2,7 +2,7 @@ use adw::prelude::*;
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use ampghost_engine::{BASE_APP_ID, PresetEntry};
+use ampghost_engine::{BASE_APP_ID, PresetEdit, PresetEntry};
 use ampghost_params::SOURCE_ATTRIBUTION;
 use ampghost_protocol::{Channel, PATCH_NAME_LEN, is_patch_name_char, validate_patch_name};
 
@@ -84,73 +84,184 @@ pub fn ask_preset_name(
     entry.grab_focus();
 }
 
-pub fn ask_preset_rename(
-    parent: &impl IsA<gtk::Widget>,
-    current: &str,
+const PRESET_NAME_MAX: i32 = 64;
+
+struct EditForm {
+    key: String,
+    original_name: String,
+    original_patch: String,
     taken: Vec<String>,
-    on_name: impl Fn(String) + 'static,
-) {
-    let dialog = adw::AlertDialog::new(
-        Some(&tr("Rename Preset")),
-        Some(&tr(
-            "Renames the preset on this computer. The amp is not changed.",
-        )),
-    );
-    let entry = patch_name_entry(current, true);
-    let hint = gtk::Label::builder()
-        .xalign(0.0)
-        .wrap(true)
-        .css_classes(["caption", "dim-label"])
-        .build();
+    amp_ready: bool,
+    name: gtk::Entry,
+    name_hint: gtk::Label,
+    patch: gtk::Entry,
+    patch_hint: gtk::Label,
+    replace: adw::SwitchRow,
+}
+
+impl EditForm {
+    fn name_text(&self) -> String {
+        self.name.text().trim().to_owned()
+    }
+
+    fn patch_text(&self) -> String {
+        self.patch.text().trim_end().to_owned()
+    }
+
+    fn name_clashes(&self, name: &str) -> bool {
+        self.taken
+            .iter()
+            .any(|other| other.eq_ignore_ascii_case(name))
+    }
+
+    fn show_hints(&self) {
+        let name = self.name_text();
+        let clash = self.name_clashes(&name);
+        self.name_hint.set_visible(clash);
+        if clash {
+            self.name.add_css_class("error");
+            self.name_hint.set_text(&trf(
+                "A preset named “{name}” already exists.",
+                &[("name", &name)],
+            ));
+        } else {
+            self.name.remove_css_class("error");
+        }
+        show_name_hint(&self.patch, &self.patch_hint);
+    }
+
+    fn edit(&self) -> Option<PresetEdit> {
+        let name = self.name_text();
+        let patch = self.patch_text();
+        let replace_sound = self.amp_ready && self.replace.is_active();
+        let name_ok =
+            !name.is_empty() && !name.chars().any(char::is_control) && !self.name_clashes(&name);
+        let patch_changed = patch != self.original_patch;
+        let changed = name != self.original_name || patch_changed || replace_sound;
+        if !name_ok || validate_patch_name(&patch).is_err() || !changed {
+            return None;
+        }
+        Some(PresetEdit {
+            key: self.key.clone(),
+            name,
+            patch_name: (patch_changed || replace_sound).then_some(patch),
+            replace_sound,
+        })
+    }
+}
+
+fn edit_form_content(form: &EditForm) -> gtk::Box {
     let content = gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
         .spacing(6)
         .build();
-    content.append(&entry);
-    content.append(&hint);
-    dialog.set_extra_child(Some(&content));
-    dialog.add_responses(&[("cancel", &tr("Cancel")), ("rename", &tr("Rename"))]);
-    dialog.set_response_appearance("rename", adw::ResponseAppearance::Suggested);
-    dialog.set_default_response(Some("rename"));
+    let heading = |text: &str| {
+        gtk::Label::builder()
+            .label(text)
+            .xalign(0.0)
+            .margin_top(6)
+            .css_classes(["heading"])
+            .build()
+    };
+    content.append(&heading(&tr("Preset name")));
+    content.append(&form.name);
+    content.append(&form.name_hint);
+    content.append(&heading(&tr("Patch name")));
+    content.append(&form.patch);
+    content.append(&form.patch_hint);
+    let options = gtk::ListBox::builder()
+        .selection_mode(gtk::SelectionMode::None)
+        .margin_top(12)
+        .css_classes(["boxed-list"])
+        .build();
+    options.append(&form.replace);
+    content.append(&options);
+    content
+}
+
+pub fn edit_preset(
+    parent: &impl IsA<gtk::Widget>,
+    preset: &PresetEntry,
+    taken: Vec<String>,
+    amp_ready: bool,
+    on_save: impl Fn(PresetEdit) + 'static,
+) {
+    let dialog = adw::AlertDialog::new(
+        Some(&tr("Edit Preset")),
+        Some(&tr(
+            "Changes the preset on this computer. Amp channels are not changed.",
+        )),
+    );
+    let name = gtk::Entry::builder()
+        .text(&preset.name)
+        .max_length(PRESET_NAME_MAX)
+        .activates_default(true)
+        .placeholder_text(tr("Preset Name"))
+        .build();
+    name.update_property(&[gtk::accessible::Property::Label(&tr("Preset Name"))]);
+    let hint = || {
+        gtk::Label::builder()
+            .xalign(0.0)
+            .wrap(true)
+            .css_classes(["caption", "dim-label"])
+            .build()
+    };
+    let name_hint = gtk::Label::builder()
+        .xalign(0.0)
+        .wrap(true)
+        .visible(false)
+        .css_classes(["caption", "error"])
+        .build();
+    let replace = adw::SwitchRow::builder()
+        .title(tr("Replace sound with the current amp sound"))
+        .sensitive(amp_ready)
+        .build();
+    if !amp_ready {
+        replace.set_subtitle(&tr("Connect the Katana to use its current sound."));
+    }
+    let form = Rc::new(EditForm {
+        key: preset.key.clone(),
+        original_name: preset.name.clone(),
+        original_patch: preset.patch_name.trim_end().to_owned(),
+        taken,
+        amp_ready,
+        name,
+        name_hint,
+        patch: patch_name_entry(preset.patch_name.trim_end(), true),
+        patch_hint: hint(),
+        replace,
+    });
+    dialog.set_extra_child(Some(&edit_form_content(&form)));
+    dialog.add_responses(&[("cancel", &tr("Cancel")), ("save", &tr("Save"))]);
+    dialog.set_response_appearance("save", adw::ResponseAppearance::Suggested);
+    dialog.set_default_response(Some("save"));
     dialog.set_close_response("cancel");
-    let current = current.to_owned();
-    let clashes = move |name: &str| taken.iter().any(|other| other.eq_ignore_ascii_case(name));
-    let sync_clashes = clashes.clone();
-    let accepted = move |name: &str| {
-        !name.trim().is_empty()
-            && name != current
-            && validate_patch_name(name).is_ok()
-            && !clashes(name)
-    };
-    let sync_dialog = dialog.clone();
-    let sync_accepted = accepted.clone();
-    let sync = move |entry: &gtk::Entry| {
-        let valid = show_name_hint(entry, &hint);
-        let text = entry.text();
-        let name = text.trim_end();
-        if valid && sync_clashes(name) {
-            entry.add_css_class("error");
-            hint.remove_css_class("dim-label");
-            hint.add_css_class("error");
-            hint.set_text(&trf(
-                "A preset named “{name}” already exists.",
-                &[("name", name)],
-            ));
+    let sync = {
+        let form = Rc::clone(&form);
+        let dialog = dialog.clone();
+        move || {
+            form.show_hints();
+            dialog.set_response_enabled("save", form.edit().is_some());
         }
-        sync_dialog.set_response_enabled("rename", sync_accepted(name));
     };
-    sync(&entry);
-    entry.connect_changed(sync);
-    let handler_entry = entry.clone();
+    sync();
+    let sync = Rc::new(sync);
+    for entry in [&form.name, &form.patch] {
+        let sync = Rc::clone(&sync);
+        entry.connect_changed(move |_| sync());
+    }
+    let switch_sync = Rc::clone(&sync);
+    form.replace.connect_active_notify(move |_| switch_sync());
+    let response_form = Rc::clone(&form);
     dialog.connect_response(None, move |_, response| {
-        let text = handler_entry.text();
-        let name = text.trim_end();
-        if response == "rename" && accepted(name) {
-            on_name(name.to_owned());
+        if response == "save"
+            && let Some(edit) = response_form.edit()
+        {
+            on_save(edit);
         }
     });
     dialog.present(Some(parent));
-    entry.grab_focus();
+    form.name.grab_focus();
 }
 
 pub fn patch_name_entry(current: &str, activates_default: bool) -> gtk::Entry {
@@ -219,43 +330,6 @@ pub fn confirm_replace(parent: &impl IsA<gtk::Widget>, name: &str, on_yes: impl 
         }
     });
     dialog.present(Some(parent));
-}
-
-pub fn confirm_update(
-    parent: &impl IsA<gtk::Widget>,
-    name: &str,
-    on_name: impl Fn(String) + 'static,
-) {
-    let dialog = adw::AlertDialog::new(
-        Some(&trf("Update “{name}”?", &[("name", name)])),
-        Some(&tr(
-            "The preset is replaced with the current sound read from the amp. You can rename it at the same time. Amp channels are not changed.",
-        )),
-    );
-    let entry = gtk::Entry::builder()
-        .text(name)
-        .activates_default(true)
-        .placeholder_text(tr("Preset Name"))
-        .build();
-    entry.update_property(&[gtk::accessible::Property::Label(&tr("Preset Name"))]);
-    dialog.set_extra_child(Some(&entry));
-    dialog.add_responses(&[("cancel", &tr("Cancel")), ("update", &tr("Update"))]);
-    dialog.set_response_appearance("update", adw::ResponseAppearance::Suggested);
-    dialog.set_default_response(Some("update"));
-    dialog.set_close_response("cancel");
-    let handler_entry = entry.clone();
-    dialog.connect_response(None, move |_, response| {
-        let name = handler_entry.text().trim().to_owned();
-        if response == "update" && !name.is_empty() {
-            on_name(name);
-        }
-    });
-    let sync_dialog = dialog.clone();
-    entry.connect_changed(move |entry| {
-        sync_dialog.set_response_enabled("update", !entry.text().trim().is_empty());
-    });
-    dialog.present(Some(parent));
-    entry.grab_focus();
 }
 
 pub fn confirm_delete(parent: &impl IsA<gtk::Widget>, name: &str, on_yes: impl Fn() + 'static) {

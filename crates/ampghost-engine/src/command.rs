@@ -85,14 +85,7 @@ pub enum Command {
     ApplyPreset {
         key: String,
     },
-    UpdatePreset {
-        key: String,
-        name: String,
-    },
-    RenamePreset {
-        key: String,
-        name: String,
-    },
+    EditPreset(PresetEdit),
     DeletePreset {
         key: String,
     },
@@ -187,6 +180,14 @@ impl StoreReport {
     pub fn is_verified(&self) -> bool {
         self.check == StoredCheck::Saved
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PresetEdit {
+    pub key: String,
+    pub name: String,
+    pub patch_name: Option<String>,
+    pub replace_sound: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -296,15 +297,11 @@ pub enum Event {
         key: String,
         name: String,
     },
-    PresetUpdated {
+    PresetEdited {
         previous: String,
         key: String,
         name: String,
-    },
-    PresetRenamed {
-        previous: String,
-        key: String,
-        name: String,
+        replaced: bool,
     },
     PresetDeleted {
         key: String,

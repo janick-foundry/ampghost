@@ -14,8 +14,8 @@ pub use build_info::{BUILD_COMMIT, VERSION_LABEL};
 pub use clock::Clock;
 pub use command::{
     AmpSwitch, ChainOutcome, Command, DetectReport, DeviceInfo, Envelope, Event, ParamWrite,
-    PendingStore, PresetEntry, RequestId, Stage, StoreReport, StoredCheck, SwitchOutcome,
-    WriteOutcome,
+    PendingStore, PresetEdit, PresetEntry, RequestId, Stage, StoreReport, StoredCheck,
+    SwitchOutcome, WriteOutcome,
 };
 pub use engine::{Engine, apply_param_writes};
 pub use error::EngineError;
