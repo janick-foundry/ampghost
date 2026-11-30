@@ -586,12 +586,19 @@ fn export_rows(presets: &[PresetEntry]) -> (gtk::ScrolledWindow, ExportChecks) {
         list.append(&row);
         checks.borrow_mut().push((entry.key.clone(), check));
     }
+    let clamp = adw::Clamp::builder()
+        .margin_top(12)
+        .margin_bottom(12)
+        .margin_start(12)
+        .margin_end(12)
+        .child(&list)
+        .build();
     let scroller = gtk::ScrolledWindow::builder()
         .hscrollbar_policy(gtk::PolicyType::Never)
         .min_content_height(120)
         .max_content_height(320)
         .propagate_natural_height(true)
-        .child(&list)
+        .child(&clamp)
         .build();
     (scroller, checks)
 }
