@@ -209,6 +209,13 @@
   font-weight: bold;
 }
 
+.channel-save-button {
+  min-height: 36px;
+  padding-left: 14px;
+  padding-right: 14px;
+  font-weight: bold;
+}
+
 .detail-list {
   background: none;
 }

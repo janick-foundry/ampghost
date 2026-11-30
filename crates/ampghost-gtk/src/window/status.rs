@@ -109,11 +109,11 @@ pub(super) fn build_channels() -> Channels {
     let save_button = gtk::Button::builder()
         .child(&save_content)
         .action_name("win.save-to-channel")
-        .valign(gtk::Align::Center)
+        .css_classes(["channel-save-button"])
         .build();
     let row = gtk::Box::builder()
         .orientation(gtk::Orientation::Horizontal)
-        .spacing(12)
+        .spacing(28)
         .build();
     row.append(&channel_row);
     row.append(&save_button);
