@@ -666,6 +666,10 @@ impl Engine {
             key = format!("{prefix}{stamp}-{suffix}.syx");
         }
         validate_key(&key)?;
+        let session = self.session()?;
+        if session.known_temp().is_none() {
+            session.read_temp()?;
+        }
         let image = self.read_stored(row, true, sink, &mut |done, total| {
             Stage::BackingUpChannel {
                 channel,
@@ -699,13 +703,20 @@ impl Engine {
             return Err(EngineError::BackupMismatch(backup));
         }
         let previous = self.load_backup(&backup)?;
-        let intended = self.write_patch_name(name, sink)?.image;
+        let session = self.session()?;
+        let profile = session.profile()?;
+        let mut intended = session.known_temp().ok_or(EngineError::TempUnknown)?;
+        let from = intended.name();
+        intended.set_name(name)?;
+        tracing::info!(%from, to = %intended.name(), "patch name sent with the store");
+        let offsets = PATCH_NAME.offsets().collect::<Vec<_>>();
+        let writes = profile.partial_write_plan(&intended, &offsets)?;
         let pending = PendingStore {
             channel,
             backup,
             intended,
         };
-        let report = self.store_and_check(pending, &previous, sink)?;
+        let report = self.store_and_check(pending, &previous, &writes, sink)?;
         Ok(Event::ChannelStored(report))
     }
 
@@ -730,7 +741,7 @@ impl Engine {
         sink(Event::Progress(Stage::BackingUpTemp));
         let session = self.session()?;
         let profile = session.profile()?;
-        let current = session.read_temp()?;
+        let current = session.known_temp().ok_or(EngineError::TempUnknown)?;
         keep_status(profile, &current, &mut image)?;
         let bytes = encode_syx(&current, profile)?;
         if self.backups.list()?.contains(&key) {
@@ -739,13 +750,21 @@ impl Engine {
         self.backups.write(&key, &bytes)?;
         tracing::info!(%key, "temp backed up before restoring a channel");
         let previous = image.clone();
-        let intended = self.session()?.write_verified(&image, None, sink)?.image;
+        for change in ampghost_params::conform_to_official(&mut image)? {
+            tracing::info!(
+                offset = %change.offset,
+                from = change.from,
+                to = change.to,
+                "normalised a fixed parameter to the official value"
+            );
+        }
+        let writes = self.session()?.profile()?.full_write_plan(&image)?;
         let pending = PendingStore {
             channel,
             backup,
-            intended,
+            intended: image,
         };
-        let report = self.store_and_check(pending, &previous, sink)?;
+        let report = self.store_and_check(pending, &previous, &writes, sink)?;
         Ok(Event::ChannelRestored(report))
     }
 
@@ -753,11 +772,12 @@ impl Engine {
         &mut self,
         pending: PendingStore,
         previous: &PatchImage,
+        writes: &[Dt1],
         sink: &mut dyn FnMut(Event),
     ) -> Result<StoreReport, EngineError> {
         let channel = pending.channel;
         sink(Event::StoreStarted(pending.clone()));
-        let echoed = self.session()?.store_to_channel(channel, sink)?;
+        let echoed = self.session()?.store_to_channel(channel, writes, sink)?;
         let check = self.check_stored(&pending, previous, sink)?;
         tracing::info!(%channel, echoed, ?check, "channel store finished");
         Ok(StoreReport { pending, check })

@@ -21,6 +21,7 @@ pub(crate) struct Session {
     unsolicited: Vec<Dt1>,
     program_change_ready: Option<Instant>,
     editor_mode: bool,
+    temp: Option<PatchImage>,
 }
 
 impl Session {
@@ -55,6 +56,7 @@ impl Session {
                     unsolicited: Vec::new(),
                     program_change_ready: None,
                     editor_mode: false,
+                    temp: None,
                 });
             }
         }
@@ -89,7 +91,37 @@ impl Session {
     }
 
     pub(crate) fn take_unsolicited(&mut self) -> Vec<Dt1> {
+        self.track_unsolicited();
         std::mem::take(&mut self.unsolicited)
+    }
+
+    fn track_unsolicited(&mut self) {
+        let packets = self.unsolicited.clone();
+        for packet in &packets {
+            self.track_temp(packet);
+        }
+    }
+
+    fn track_temp(&mut self, packet: &Dt1) {
+        let Ok(profile) = self.profile() else {
+            return;
+        };
+        let Some(start) = packet.address().distance_from(profile.temp_patch) else {
+            return;
+        };
+        if let Some(image) = self.temp.as_mut() {
+            for (position, &value) in (start..).zip(packet.data()) {
+                let offset = PatchOffset::from_linear(position);
+                if image.get(offset).is_some() {
+                    image.set(offset, value).ok();
+                }
+            }
+        }
+    }
+
+    pub(crate) fn known_temp(&mut self) -> Option<PatchImage> {
+        self.track_unsolicited();
+        self.temp.clone()
     }
 
     fn next_message(&mut self, deadline: Instant) -> Result<Option<Incoming>, EngineError> {
@@ -241,6 +273,7 @@ impl Session {
         };
         self.hold_off_program_change();
         let image = result?;
+        self.temp = Some(image.clone());
         tracing::debug!(
             attempt,
             millis = self.clock.now().duration_since(started).as_millis(),
@@ -341,6 +374,7 @@ impl Session {
         let missing = assembler.missing();
         if let Ok(temp) = assembler.finish() {
             tracing::info!(%channel, "temp taken from the amp's own dump");
+            self.temp = Some(temp.clone());
             return Ok(Some(AmpSwitch {
                 channel,
                 temp,
@@ -462,36 +496,74 @@ impl Session {
     pub(crate) fn store_to_channel(
         &mut self,
         channel: Channel,
+        writes: &[Dt1],
         sink: &mut dyn FnMut(Event),
     ) -> Result<bool, EngineError> {
         let profile = self.profile()?;
         let packet = profile.store_packet(channel)?;
-        sink(Event::Progress(Stage::PreparingStore { channel }));
+        for write in writes.iter().chain([&packet]) {
+            profile.check_write(write)?;
+        }
         if !self.editor_mode {
+            sink(Event::Progress(Stage::PreparingStore { channel }));
             sink(Event::Progress(Stage::EditorMode));
             self.enter_editor_mode()?;
             tracing::info!("editor mode turned on, waiting for the temp dump to end");
             self.drain_until_quiet()?;
         }
-        self.drain_until_quiet()?;
+        sink(Event::Progress(Stage::Writing {
+            packets: writes.len(),
+        }));
+        for write in writes {
+            tracing::debug!(%write, "write");
+            self.transport.send(&profile.encode_write(write))?;
+            self.track_temp(write);
+            self.drain(self.timings.packet_gap)?;
+        }
         sink(Event::Progress(Stage::StoringChannel { channel }));
         tracing::info!(%channel, %packet, "storing temp to channel, sent once");
         self.transport.send(&profile.encode_write(&packet))?;
         self.hold_off_program_change();
         let started = self.clock.now();
-        let deadline = started + self.timings.store_settle;
+        let deadline = started + self.timings.store_echo_timeout;
         let mut echoed = false;
         while let Some(message) = self.next_message(deadline)? {
             match message {
                 Incoming::Dt1(reply) if reply.address() == packet.address() => {
-                    tracing::info!(%channel, %reply, millis = self.clock.now().duration_since(started).as_millis(), "store echo");
+                    let millis = self.clock.now().duration_since(started).as_millis();
+                    tracing::info!(%channel, %reply, millis, "store echo");
                     echoed = true;
+                    break;
                 }
                 Incoming::Dt1(other) => self.unsolicited.push(other),
                 _ => {}
             }
         }
+        if echoed {
+            self.collect_store_dump()?;
+        } else {
+            tracing::warn!(%channel, "no store echo from the Katana");
+        }
+        self.track_unsolicited();
         Ok(echoed)
+    }
+
+    fn collect_store_dump(&mut self) -> Result<(), EngineError> {
+        let limit = self.clock.now() + self.timings.dump_limit;
+        let mut absorbed = 0_usize;
+        loop {
+            let quiet = (self.clock.now() + self.timings.dump_quiet).min(limit);
+            match self.next_message(quiet)? {
+                None => break,
+                Some(Incoming::Dt1(packet)) => {
+                    absorbed += 1;
+                    self.unsolicited.push(packet);
+                }
+                Some(_) => {}
+            }
+        }
+        tracing::info!(absorbed, "store dump collected");
+        Ok(())
     }
 
     pub(crate) fn write_verified(

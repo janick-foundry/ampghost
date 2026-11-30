@@ -51,6 +51,8 @@ pub enum EngineError {
     Cancelled,
     #[error("backup {0} is not a backup of the channel that is being saved")]
     BackupMismatch(String),
+    #[error("the current sound has not been read from the Katana yet")]
+    TempUnknown,
     #[error("engine thread is not running")]
     Stopped,
 }
