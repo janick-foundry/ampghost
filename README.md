@@ -13,7 +13,7 @@ Control your BOSS Katana MK II amp from Linux
 </div>
 
 AmpGhost is a GTK 4 / libadwaita desktop editor for the BOSS Katana MK II guitar amplifier,
-written in Rust. It talks to the amp over USB MIDI and lets you shape the sound of the current
+written in Rust. It talks to the amp over MIDI and lets you shape the sound of the current
 patch from your computer, keep a library of local presets and back up the amp.
 
 ![AmpGhost main window with the Amp block of the signal chain open](docs/screenshots/main-window.png)
@@ -23,7 +23,10 @@ patch from your computer, keep a library of local presets and back up the amp.
 - See the whole signal chain, switch blocks on and off and change the chain order
 - Edit amp, booster, mod, FX, delay, reverb, EQ, send/return, noise gate, solo and contour
   parameters live; every change is read back from the amp and verified
-- Switch between the Panel, A1, A2, B1 and B2 channels
+- Switch channels: Panel plus A1, A2, B1 and B2 on the Katana 50 MK II, or
+  A1–A4 and B1–B4 on the Katana HEAD MK II
+- Save the current sound to an amp channel the way BOSS TONE STUDIO does; the previous
+  sound is backed up first and the result is verified by reading the channel back
 - Keep local presets: save the current sound, apply, update and delete presets
 - Import presets from BOSS TONE STUDIO `.tsl` livesets, as local presets or straight to the amp,
   and export local presets to `.tsl`
@@ -33,13 +36,16 @@ patch from your computer, keep a library of local presets and back up the amp.
 
 ## Supported hardware
 
-| Amp | Status |
-| --- | --- |
-| Katana 50 MK II | Fully tested and daily driven on my own unit |
-| Katana 50 MK III | Currently under analysis, support coming in the future |
+| Hardware | Since | Tested |
+| --- | --- | --- |
+| Katana 50 MK II | 0.1.0 | Yes, on a real unit |
+| Katana HEAD MK II | 0.3.0 | Yes, on a real unit |
+| Airstep Kat (XSONIC) | 0.3.0 | Yes |
 
-I develop and test AmpGhost on my own Katana 50 MK II, connected over USB, and use it with that
-amp every day.
+The Airstep Kat is a Bluetooth MIDI footswitch. AmpGhost has no code specific to it; it
+worked in testing as a Bluetooth MIDI link to the Katana HEAD MK II.
+
+Katana 50 MK III support is under analysis.
 
 AmpGhost runs on Linux. Release bundles are built for x86_64.
 
@@ -55,7 +61,8 @@ flatpak run io.github.janick_foundry.AmpGhost
 ```
 
 > [!NOTE]
-> Connect the Katana 50 MK II over USB and turn it on, before or after you start AmpGhost.
+> Connect a supported Katana and turn it on, before or after you start AmpGhost.
+> USB is typical; Bluetooth MIDI also works when the system exposes the amp as a MIDI port.
 > The app finds the amp on its own and reconnects if you unplug it, without losing your unsaved edits.
 
 The bundle needs the GNOME 51 runtime (`org.gnome.Platform//51`) from Flathub. Flatpak installs
@@ -92,7 +99,7 @@ other app needs it.
 ## Tone files (.tsl)
 
 BOSS Tone Studio stores livesets in `.tsl` files. A liveset holds one or more patches, and
-AmpGhost can import and export livesets for the Katana 50 MK II.
+AmpGhost can import and export livesets for the Katana MK II.
 
 ### Where to find them
 
@@ -124,8 +131,8 @@ again. Export works without the amp connected.
 
 ## Safety
 
-- AmpGhost only writes to the amp's temporary patch. It never stores to the amp's channels and
-  never writes system settings.
+- AmpGhost writes edits to the amp's temporary patch. It stores to a channel only when you
+  explicitly use Save to Channel and confirm, and it never writes system settings.
 - Before a preset, an imported tone or a reloaded channel replaces the temporary patch, the current
   temporary patch is backed up automatically. Single parameter edits are written directly.
 - Every write is read back from the amp and verified.
