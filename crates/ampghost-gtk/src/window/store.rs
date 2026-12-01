@@ -643,52 +643,86 @@ impl Ui {
         preselected: Option<Channel>,
     ) -> (gtk::Box, Option<String>, Option<gtk::ToggleButton>) {
         let profile = self.profile().unwrap_or(&KATANA_50_MK2);
-        let row = gtk::Box::builder()
-            .orientation(gtk::Orientation::Horizontal)
-            .homogeneous(true)
+        let grid = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .spacing(6)
             .halign(gtk::Align::Center)
-            .css_classes(["linked", "channel-row", "save-target-row"])
             .build();
+        let banks = [
+            profile
+                .channels
+                .iter()
+                .copied()
+                .filter(|channel| {
+                    matches!(
+                        channel,
+                        Channel::A1 | Channel::A2 | Channel::A3 | Channel::A4
+                    )
+                })
+                .collect::<Vec<_>>(),
+            profile
+                .channels
+                .iter()
+                .copied()
+                .filter(|channel| {
+                    matches!(
+                        channel,
+                        Channel::B1 | Channel::B2 | Channel::B3 | Channel::B4
+                    )
+                })
+                .collect::<Vec<_>>(),
+        ];
         let mut leader: Option<gtk::ToggleButton> = None;
         let mut preselect = None;
         let mut note = None;
-        for &channel in profile.channels {
-            let button = gtk::ToggleButton::builder()
-                .label(channel.label())
-                .css_classes(["channel-button"])
-                .build();
-            if targets.contains(&channel) {
-                if let Some(leader) = leader.as_ref() {
-                    button.set_group(Some(leader));
-                } else {
-                    leader = Some(button.clone());
-                }
-                button.set_tooltip_text(Some(&trf(
-                    "Save to {channel}",
-                    &[("channel", channel.label())],
-                )));
-                let toggle_ui = Rc::clone(self);
-                let toggle_state = Rc::clone(state);
-                button.connect_toggled(move |button| {
-                    if button.is_active() {
-                        toggle_state.selected.set(Some(channel));
-                        toggle_ui.read_stored_name(channel, false);
-                        toggle_state.sync();
-                    }
-                });
-                if Some(channel) == preselected {
-                    preselect = Some(button.clone());
-                }
-            } else {
-                let text = trf("Cannot save to {channel}", &[("channel", channel.label())]);
-                button.set_sensitive(false);
-                button.set_focusable(false);
-                button.set_tooltip_text(Some(&text));
-                note.get_or_insert(text);
+        for channels in banks {
+            if channels.is_empty() {
+                continue;
             }
-            row.append(&button);
+            let row = gtk::Box::builder()
+                .orientation(gtk::Orientation::Horizontal)
+                .homogeneous(true)
+                .css_classes(["linked", "channel-row", "save-target-row"])
+                .build();
+            for channel in channels {
+                let button = gtk::ToggleButton::builder()
+                    .label(channel.label())
+                    .css_classes(["channel-button"])
+                    .build();
+                if targets.contains(&channel) {
+                    if let Some(leader) = leader.as_ref() {
+                        button.set_group(Some(leader));
+                    } else {
+                        leader = Some(button.clone());
+                    }
+                    button.set_tooltip_text(Some(&trf(
+                        "Save to {channel}",
+                        &[("channel", channel.label())],
+                    )));
+                    let toggle_ui = Rc::clone(self);
+                    let toggle_state = Rc::clone(state);
+                    button.connect_toggled(move |button| {
+                        if button.is_active() {
+                            toggle_state.selected.set(Some(channel));
+                            toggle_ui.read_stored_name(channel, false);
+                            toggle_state.sync();
+                        }
+                    });
+                    if Some(channel) == preselected {
+                        preselect = Some(button.clone());
+                    }
+                } else {
+                    let text = trf("Cannot save to {channel}", &[("channel", channel.label())]);
+                    button.set_sensitive(false);
+                    button.set_focusable(false);
+                    button.set_tooltip_text(Some(&text));
+                    note.get_or_insert(text);
+                }
+                row.append(&button);
+            }
+            grid.append(&row);
         }
-        (row, note, preselect)
+        (grid, note, preselect)
     }
 
     fn connect_save_response(self: &Rc<Self>, state: &Rc<SaveState>, entry: &gtk::Entry) {

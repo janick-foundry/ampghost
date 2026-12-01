@@ -302,6 +302,63 @@ const MK2_50_CHANNEL_ROWS: [ChannelRow; 5] = [
     },
 ];
 
+const MK2_HEAD_CHANNEL_ROWS: [ChannelRow; 9] = [
+    ChannelRow {
+        channel: Channel::Panel,
+        row: 0,
+        reload_from_row: false,
+        store_target: false,
+    },
+    ChannelRow {
+        channel: Channel::A1,
+        row: 1,
+        reload_from_row: true,
+        store_target: true,
+    },
+    ChannelRow {
+        channel: Channel::A2,
+        row: 2,
+        reload_from_row: true,
+        store_target: true,
+    },
+    ChannelRow {
+        channel: Channel::A3,
+        row: 3,
+        reload_from_row: true,
+        store_target: true,
+    },
+    ChannelRow {
+        channel: Channel::A4,
+        row: 4,
+        reload_from_row: true,
+        store_target: true,
+    },
+    ChannelRow {
+        channel: Channel::B1,
+        row: 5,
+        reload_from_row: true,
+        store_target: true,
+    },
+    ChannelRow {
+        channel: Channel::B2,
+        row: 6,
+        reload_from_row: true,
+        store_target: true,
+    },
+    ChannelRow {
+        channel: Channel::B3,
+        row: 7,
+        reload_from_row: true,
+        store_target: true,
+    },
+    ChannelRow {
+        channel: Channel::B4,
+        row: 8,
+        reload_from_row: true,
+        store_target: true,
+    },
+];
+
 pub static KATANA_50_MK2: DeviceProfile = DeviceProfile {
     name: "BOSS Katana 50 MK II",
     sysex: SysexHeader::new(0x00, &[0x00, 0x00, 0x00, 0x33]),
@@ -349,7 +406,58 @@ pub static KATANA_50_MK2: DeviceProfile = DeviceProfile {
     },
 };
 
-pub static PROFILES: [&DeviceProfile; 1] = [&KATANA_50_MK2];
+pub static KATANA_HEAD_MK2: DeviceProfile = DeviceProfile {
+    name: "BOSS Katana HEAD MK II",
+    sysex: SysexHeader::new(0x00, &[0x00, 0x00, 0x00, 0x33]),
+    identity_signature: [0x41, 0x33, 0x03, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00],
+    temp_patch: Address::from_parts(0x60, 0x00, 0x00, 0x00),
+    patch_layout: PatchLayout::new(Size::from_parts(0x00, 0x00, 0x0F, 0x48), &MK2_RETURNED, 241),
+    current_channel: Address::from_parts(0x00, 0x01, 0x00, 0x00),
+    current_channel_size: Size::from_parts(0x00, 0x00, 0x00, 0x02),
+    program_change_map: Address::from_parts(0x00, 0x02, 0x00, 0x0C),
+    program_change_map_size: Size::from_parts(0x00, 0x00, 0x00, 0x09),
+    editor_mode: Address::from_parts(0x7F, 0x00, 0x00, 0x01),
+    patch_write: Address::from_parts(0x7F, 0x00, 0x01, 0x04),
+    channels: &[
+        Channel::Panel,
+        Channel::A1,
+        Channel::A2,
+        Channel::A3,
+        Channel::A4,
+        Channel::B1,
+        Channel::B2,
+        Channel::B3,
+        Channel::B4,
+    ],
+    channel_rows: &MK2_HEAD_CHANNEL_ROWS,
+    verify_rules: VerifyRules {
+        amp_derived: &MK2_AMP_DERIVED,
+        linked_types: &MK2_LINKED,
+    },
+    store_compare: VerifyRules {
+        amp_derived: &MK2_STORED_STATUS,
+        linked_types: &[],
+    },
+    write_order: WriteOrder {
+        type_selects: Span::between(PatchOffset::new(0x06, 0x24), PatchOffset::new(0x06, 0x3D)),
+        late_page: 0x06,
+        effect_chain: Span::between(PatchOffset::new(0x06, 0x00), PatchOffset::new(0x06, 0x13)),
+        max_packet: 128,
+    },
+    chain_pattern: PatchOffset::new(0x06, 0x20),
+    chain_patterns: &MK2_CHAIN_PATTERNS,
+    backup: BackupLayout {
+        system_blocks: &MK2_SYSTEM_BLOCKS,
+        patch_blocks: &MK2_PATCH_BLOCKS,
+        status_block: "Status",
+        stored_patch_rows: &[0, 1, 2, 3, 4, 5, 6, 7, 8],
+        stored_patch_slots: 9,
+        stored_patch_page: 0x10,
+        read_chunk: 128,
+    },
+};
+
+pub static PROFILES: [&DeviceProfile; 2] = [&KATANA_50_MK2, &KATANA_HEAD_MK2];
 
 pub fn profile_for(identity: &Identity) -> Option<&'static DeviceProfile> {
     PROFILES
