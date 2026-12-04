@@ -9,14 +9,16 @@ use ampghost_engine::{
 };
 use ampghost_midi::MidirBackend;
 use ampghost_params::Param;
-use ampghost_protocol::{DeviceProfile, KATANA_50_MK2, PatchImage};
+use ampghost_protocol::{DeviceProfile, MK2_FORMAT, PatchFormat, PatchImage};
 use ampghost_store::{
     Preset, PresetStorage, decode_preset, decode_syx, encode_preset, encode_syx, preset_key,
 };
 use anyhow::{Context, Result, anyhow, bail};
 
 use crate::cli::{Action, Args};
-use crate::files::{self, key_for, load_tsl_images, save_alb, save_tsl, temp_liveset};
+use crate::files::{
+    self, key_for, load_tsl_images, print_backup_plan, save_alb, save_tsl, temp_liveset,
+};
 use crate::output::{
     print_chain_outcome, print_detect, print_dump, print_image, print_outcome, sha256_hex,
 };
@@ -24,7 +26,7 @@ use crate::output::{
 const EVENT_TIMEOUT: Duration = Duration::from_secs(60);
 const INTERRUPT_CHECK: Duration = Duration::from_millis(100);
 const INTERRUPTED_EXIT: i32 = 130;
-const PROFILE: &DeviceProfile = &KATANA_50_MK2;
+const FORMAT: &PatchFormat = &MK2_FORMAT;
 const VALUE_SEARCH_LIMIT: u16 = 4096;
 
 pub fn run(args: Args) -> Result<()> {
@@ -157,6 +159,16 @@ impl Driver {
         }
     }
 
+    fn connected_profile(&mut self) -> Result<&'static DeviceProfile> {
+        match self.request(Command::Detect)? {
+            Event::Detected(report) => report
+                .device
+                .profile
+                .with_context(|| format!("{} has no profile", report.device.model_name())),
+            other => bail!("unexpected engine event {other:?}"),
+        }
+    }
+
     fn read_temp(&mut self) -> Result<PatchImage> {
         match self.request(Command::ReadTemp)? {
             Event::TempRead(image) => Ok(image),
@@ -177,9 +189,9 @@ impl Driver {
             },
             Action::ReadTemp { dump } => {
                 let image = self.read_temp()?;
-                print_image(&image, &encode_syx(&image, PROFILE)?);
+                print_image(&image, &encode_syx(&image, FORMAT)?);
                 if dump {
-                    print_dump(&image.to_packets(PROFILE.temp_patch)?);
+                    print_dump(&image.to_packets(FORMAT.temp_patch)?);
                 }
             }
             Action::Backup { .. } => {
@@ -187,7 +199,7 @@ impl Driver {
                 match self.request(Command::BackupTemp { key })? {
                     Event::BackupSaved { key, image } => {
                         println!("backup:     {}", backups.root().join(&key).display());
-                        print_image(&image, &encode_syx(&image, PROFILE)?);
+                        print_image(&image, &encode_syx(&image, FORMAT)?);
                     }
                     other => bail!("unexpected engine event {other:?}"),
                 }
@@ -199,17 +211,20 @@ impl Driver {
             Action::WriteTemp { file } => {
                 let bytes =
                     std::fs::read(&file).with_context(|| format!("reading {}", file.display()))?;
-                let image = decode_syx(&bytes, PROFILE)?;
+                let image = decode_syx(&bytes, FORMAT)?;
                 println!("writing:    {} ({})", file.display(), image.name());
                 match self.request(Command::WriteTemp(image))? {
                     Event::WriteVerified(outcome) => print_outcome(&outcome),
                     other => bail!("unexpected engine event {other:?}"),
                 }
             }
-            Action::WriteChain { pattern } => match self.request(Command::WriteChain(pattern))? {
-                Event::ChainWritten(outcome) => print_chain_outcome(&outcome),
-                other => bail!("unexpected engine event {other:?}"),
-            },
+            Action::WriteChain { pattern } => {
+                let profile = self.connected_profile()?;
+                match self.request(Command::WriteChain(pattern))? {
+                    Event::ChainWritten(outcome) => print_chain_outcome(&outcome, profile),
+                    other => bail!("unexpected engine event {other:?}"),
+                }
+            }
             Action::ReadParam { id } => self.read_param(&id)?,
             Action::WriteParam { id, value } => {
                 match self.request(Command::WriteParams(vec![ParamWrite { id, value }]))? {
@@ -257,7 +272,7 @@ impl Driver {
                             outcome.attempts,
                             started.elapsed().as_millis()
                         );
-                        print_image(&outcome.temp, &encode_syx(&outcome.temp, PROFILE)?);
+                        print_image(&outcome.temp, &encode_syx(&outcome.temp, FORMAT)?);
                     }
                     other => bail!("unexpected engine event {other:?}"),
                 }
@@ -269,6 +284,10 @@ impl Driver {
 
     fn execute_files(&mut self, action: Action) -> Result<()> {
         match action {
+            Action::BackupAll { plan: true, .. } => {
+                let profile = self.connected_profile()?;
+                print_backup_plan(profile)?;
+            }
             Action::BackupAll { out, replace, .. } => {
                 let out = out.context("backup-all needs --out FILE.alb, or --plan")?;
                 if !replace && out.exists() {
@@ -310,14 +329,14 @@ impl Driver {
     fn restore(&mut self, file: &Path, key: String) -> Result<()> {
         let original =
             std::fs::read(file).with_context(|| format!("reading {}", file.display()))?;
-        let wanted = decode_syx(&original, PROFILE)?;
+        let wanted = decode_syx(&original, FORMAT)?;
         println!("restoring:  {} ({})", file.display(), wanted.name());
         match self.request(Command::RestoreBackup { key })? {
             Event::Restored { outcome, .. } => print_outcome(&outcome),
             other => bail!("unexpected engine event {other:?}"),
         }
         let fresh = self.read_temp()?;
-        let fresh_syx = encode_syx(&fresh, PROFILE)?;
+        let fresh_syx = encode_syx(&fresh, FORMAT)?;
         let file_sha = sha256_hex(&original);
         let fresh_sha = sha256_hex(&fresh_syx);
         println!("file sha256:  {file_sha}");
@@ -378,7 +397,7 @@ fn derive_preset(mut presets: FileStorage, request: &DeriveRequest) -> Result<()
     let from_key = key_for(&request.from)?;
     let text = String::from_utf8(presets.read(&from_key)?)
         .with_context(|| format!("preset {from_key} is not UTF-8"))?;
-    let base = decode_preset(&text, &PROFILE.patch_layout, PROFILE.temp_patch)?;
+    let base = decode_preset(&text, FORMAT)?;
     let mut writes = Vec::new();
     for entry in &request.sets {
         let (id, text) = entry
@@ -398,12 +417,7 @@ fn derive_preset(mut presets: FileStorage, request: &DeriveRequest) -> Result<()
             value,
         });
     }
-    let mut image = apply_param_writes(
-        table,
-        &base.image,
-        &writes,
-        PROFILE.verify_rules.linked_types,
-    )?;
+    let mut image = apply_param_writes(table, &base.image, &writes, FORMAT.linked_types)?;
     if let Some(patch_name) = &request.patch_name {
         image.set_name(patch_name)?;
     }
@@ -418,7 +432,7 @@ fn derive_preset(mut presets: FileStorage, request: &DeriveRequest) -> Result<()
         SystemClock.timestamp(),
         image,
     )?;
-    let encoded = encode_preset(&preset, PROFILE.temp_patch)?;
+    let encoded = encode_preset(&preset, FORMAT)?;
     presets.write(&key, encoded.as_bytes())?;
     println!(
         "saved preset {:?} as {key} (patch name {:?}, {changed} byte(s) differ from {from_key})",

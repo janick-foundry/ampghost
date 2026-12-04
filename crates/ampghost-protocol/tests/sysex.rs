@@ -150,12 +150,12 @@ fn check_write_allows_temp_editor_mode_and_channel_store_only() -> TestResult {
 fn full_write_plan_orders_type_selects_first_and_stays_in_temp() -> TestResult {
     let profile = &KATANA_50_MK2;
     let image = PatchImage::from_data(
-        &profile.patch_layout,
-        vec![0; profile.patch_layout.data_len()],
+        &profile.format.patch_layout,
+        vec![0; profile.format.patch_layout.data_len()],
     )?;
     let plan = profile.full_write_plan(&image)?;
     let total: usize = plan.iter().map(|packet| packet.data().len()).sum();
-    assert_eq!(total, profile.patch_layout.data_len());
+    assert_eq!(total, profile.format.patch_layout.data_len());
     assert!(
         plan.iter()
             .all(|packet| packet.data().len() <= profile.write_order.max_packet)
@@ -276,10 +276,10 @@ fn mk2_header_and_requests_stay_byte_identical() {
 #[test]
 fn mk2_write_frames_stay_byte_identical() -> TestResult {
     let profile = &KATANA_50_MK2;
-    let data = (0..profile.patch_layout.data_len())
+    let data = (0..profile.format.patch_layout.data_len())
         .map(|index| u8::try_from(index % 0x80))
         .collect::<Result<Vec<_>, _>>()?;
-    let image = PatchImage::from_data(&profile.patch_layout, data)?;
+    let image = PatchImage::from_data(&profile.format.patch_layout, data)?;
     let mut packets = profile.full_write_plan(&image)?;
     packets.push(profile.editor_mode_on()?);
     packets.push(profile.editor_mode_off()?);

@@ -833,7 +833,7 @@ impl Ui {
             self.refresh_header();
             return;
         }
-        let Some(start) = packet.address().distance_from(profile.temp_patch) else {
+        let Some(start) = packet.address().distance_from(profile.format.temp_patch) else {
             return;
         };
         let mut changed = false;

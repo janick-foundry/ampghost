@@ -1,6 +1,6 @@
 use std::error::Error;
 
-use ampghost_protocol::{KATANA_50_MK2, PatchImage};
+use ampghost_protocol::{MK2_FORMAT, PatchImage};
 use ampghost_store::{
     FullBackup, LiveSetPatch, NamedBlock, StoreError, TSL_DEVICE, TSL_FORMAT_REV, TSL_MAX_PATCHES,
     decode_alb, decode_syx, decode_tsl, encode_alb, encode_syx, encode_tsl,
@@ -9,7 +9,7 @@ use ampghost_store::{
 type TestResult = Result<(), Box<dyn Error>>;
 
 fn sample_image() -> Result<PatchImage, Box<dyn Error>> {
-    let layout = &KATANA_50_MK2.patch_layout;
+    let layout = &MK2_FORMAT.patch_layout;
     let data = (0..layout.data_len())
         .map(|index| u8::try_from(index % 128))
         .collect::<Result<Vec<_>, _>>()?;
@@ -19,19 +19,19 @@ fn sample_image() -> Result<PatchImage, Box<dyn Error>> {
 #[test]
 fn syx_round_trips_temp_image() -> TestResult {
     let image = sample_image()?;
-    let bytes = encode_syx(&image, &KATANA_50_MK2)?;
+    let bytes = encode_syx(&image, &MK2_FORMAT)?;
     assert_eq!(bytes.first(), Some(&0xF0));
     assert_eq!(bytes.last(), Some(&0xF7));
-    let decoded = decode_syx(&bytes, &KATANA_50_MK2)?;
+    let decoded = decode_syx(&bytes, &MK2_FORMAT)?;
     assert_eq!(decoded, image);
     Ok(())
 }
 
 #[test]
 fn syx_rejects_truncated_file() -> TestResult {
-    let bytes = encode_syx(&sample_image()?, &KATANA_50_MK2)?;
+    let bytes = encode_syx(&sample_image()?, &MK2_FORMAT)?;
     let half = bytes.get(..bytes.len() / 2).unwrap_or_default();
-    assert!(decode_syx(half, &KATANA_50_MK2).is_err());
+    assert!(decode_syx(half, &MK2_FORMAT).is_err());
     Ok(())
 }
 

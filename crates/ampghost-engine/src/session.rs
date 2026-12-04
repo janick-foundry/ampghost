@@ -106,7 +106,7 @@ impl Session {
         let Ok(profile) = self.profile() else {
             return;
         };
-        let Some(start) = packet.address().distance_from(profile.temp_patch) else {
+        let Some(start) = packet.address().distance_from(profile.format.temp_patch) else {
             return;
         };
         if let Some(image) = self.temp.as_mut() {
@@ -289,7 +289,8 @@ impl Session {
         self.discard_superseded(request);
         self.send_request(request)?;
         let deadline = self.clock.now() + self.timings.read_timeout;
-        let mut assembler = PatchAssembler::new(&profile.patch_layout, profile.temp_patch);
+        let mut assembler =
+            PatchAssembler::new(&profile.format.patch_layout, profile.format.temp_patch);
         let mut received = 0;
         loop {
             match self.next_message(deadline)? {
@@ -347,7 +348,8 @@ impl Session {
             "amp switched channel by itself, collecting its dump"
         );
         self.hold_off_program_change();
-        let mut assembler = PatchAssembler::new(&profile.patch_layout, profile.temp_patch);
+        let mut assembler =
+            PatchAssembler::new(&profile.format.patch_layout, profile.format.temp_patch);
         for packet in packets.iter().skip(position + 1) {
             assembler.add(packet);
         }
@@ -359,7 +361,10 @@ impl Session {
                 Some(Incoming::Dt1(packet)) => {
                     if packet.address() == profile.current_channel {
                         channel = Some(parse_current_channel(packet.data())?);
-                        assembler = PatchAssembler::new(&profile.patch_layout, profile.temp_patch);
+                        assembler = PatchAssembler::new(
+                            &profile.format.patch_layout,
+                            profile.format.temp_patch,
+                        );
                     } else {
                         assembler.add(&packet);
                     }

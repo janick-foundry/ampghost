@@ -33,9 +33,6 @@ pub struct SystemBlock {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BackupLayout {
-    pub system_blocks: &'static [SystemBlock],
-    pub patch_blocks: &'static [PatchBlock],
-    pub status_block: &'static str,
     pub stored_patch_rows: &'static [u8],
     pub stored_patch_slots: u8,
     pub stored_patch_page: u8,
@@ -48,10 +45,6 @@ impl BackupLayout {
             return Err(ProtocolError::UnknownPatchRow(row));
         }
         Ok(Address::from_parts(self.stored_patch_page, row, 0x00, 0x00))
-    }
-
-    pub fn patch_block(&self, name: &str) -> Option<&'static PatchBlock> {
-        self.patch_blocks.iter().find(|block| block.name == name)
     }
 
     pub fn chunk_requests(&self, address: Address, size: u32) -> Result<Vec<Rq1>, ProtocolError> {

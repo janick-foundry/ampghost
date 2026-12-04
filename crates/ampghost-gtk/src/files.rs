@@ -85,8 +85,8 @@ pub fn load_tones(path: &Path) -> Result<ToneFile> {
 }
 
 fn load_tone(blocks: &[ampghost_store::NamedBlock]) -> Result<(PatchImage, String), String> {
-    let (mut image, report) = blocks_to_image(blocks, &PROFILE.patch_layout, &PROFILE.backup)
-        .map_err(|error| report::chain(&error))?;
+    let (mut image, report) =
+        blocks_to_image(blocks, PROFILE.format).map_err(|error| report::chain(&error))?;
     let normalised = ampghost_params::conform_to_official(&mut image).map_err(|error| {
         trf(
             "Outside the official ranges: {error}",

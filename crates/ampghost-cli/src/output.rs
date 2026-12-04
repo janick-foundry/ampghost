@@ -1,7 +1,7 @@
 use std::fmt::Write as _;
 
 use ampghost_engine::{ChainOutcome, DetectReport, WriteOutcome};
-use ampghost_protocol::{Dt1, KATANA_50_MK2, PatchImage};
+use ampghost_protocol::{DeviceProfile, Dt1, PatchImage};
 
 pub fn sha256_hex(bytes: &[u8]) -> String {
     crate::sha256::digest(bytes)
@@ -97,7 +97,7 @@ pub fn print_outcome(outcome: &WriteOutcome) {
     }
 }
 
-pub fn print_chain_outcome(outcome: &ChainOutcome) {
+pub fn print_chain_outcome(outcome: &ChainOutcome, profile: &DeviceProfile) {
     println!("pattern was: {}", outcome.previous);
     println!("requested:   {}", outcome.requested);
     if outcome.packets == 0 {
@@ -114,12 +114,7 @@ pub fn print_chain_outcome(outcome: &ChainOutcome) {
         .report
         .mismatches
         .iter()
-        .filter(|mismatch| {
-            !KATANA_50_MK2
-                .write_order
-                .effect_chain
-                .contains(mismatch.offset)
-        })
+        .filter(|mismatch| !profile.write_order.effect_chain.contains(mismatch.offset))
         .map(ToString::to_string)
         .collect::<Vec<_>>();
     if !other.is_empty() {

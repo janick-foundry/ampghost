@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, OnceLock};
 
-use ampghost_protocol::{BackupLayout, PatchBlock, PatchImage, PatchLayout, PatchOffset};
+use ampghost_protocol::{PatchBlock, PatchFormat, PatchImage, PatchOffset};
 
 use crate::error::StoreError;
 
@@ -51,9 +51,9 @@ pub fn default_block(block: &PatchBlock) -> Result<Vec<u8>, StoreError> {
 
 pub fn image_to_blocks(
     image: &PatchImage,
-    backup: &BackupLayout,
+    format: &PatchFormat,
 ) -> Result<Vec<NamedBlock>, StoreError> {
-    backup
+    format
         .patch_blocks
         .iter()
         .map(|block| {
@@ -73,22 +73,22 @@ pub fn image_to_blocks(
 
 pub fn blocks_to_image(
     found: &[NamedBlock],
-    layout: &'static PatchLayout,
-    backup: &BackupLayout,
+    format: &'static PatchFormat,
 ) -> Result<(PatchImage, BlockImport), StoreError> {
+    let layout = &format.patch_layout;
     let mut image = PatchImage::from_data(layout, vec![0; layout.data_len()])?;
     let mut report = BlockImport::default();
     for entry in found {
-        if backup.patch_block(&entry.name).is_none() {
+        if format.patch_block(&entry.name).is_none() {
             report.unknown.push(entry.name.clone());
         }
     }
-    for block in backup.patch_blocks {
+    for block in format.patch_blocks {
         let mut data = default_block(block)?;
         let supplied = found.iter().find(|entry| entry.name == block.name);
         match supplied {
             None => report.defaulted.push(block.name.to_owned()),
-            Some(_) if block.name == backup.status_block => {
+            Some(_) if block.name == format.status_block => {
                 report.skipped.push(block.name.to_owned());
             }
             Some(entry) => {

@@ -4,27 +4,27 @@ use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
 use ampghost_engine::{Clock, FileStorage, SystemClock};
-use ampghost_protocol::{DeviceProfile, KATANA_50_MK2, PatchImage};
+use ampghost_protocol::{DeviceProfile, MK2_FORMAT, PatchFormat, PatchImage};
 use ampghost_store::{
-    ALB_ROWS, FullBackup, LiveSetPatch, Preset, PresetStorage, TSL_MAX_PATCHES, blocks_to_image,
-    decode_alb, decode_preset, decode_tsl, encode_preset, encode_tsl, image_to_blocks, preset_key,
+    ALB_ROWS, FullBackup, LiveSetPatch, Preset, PresetStorage, TSL_DEVICE, TSL_MAX_PATCHES,
+    blocks_to_image, decode_alb, decode_preset, decode_tsl, encode_preset, encode_tsl,
+    image_to_blocks, preset_key,
 };
 use anyhow::{Context, Result, bail};
 
 use crate::cli::Action;
 use crate::output::{hex, sha256_hex};
 
-const PROFILE: &DeviceProfile = &KATANA_50_MK2;
+const FORMAT: &PatchFormat = &MK2_FORMAT;
 const DEFAULT_LIVESET_NAME: &str = "AmpGhost";
 
 pub fn offline(action: &Action, presets: &FileStorage) -> Option<Result<()>> {
     match action {
         Action::BackupAll {
             plan: true,
-            out: None,
+            out: Some(_),
             ..
-        } => Some(print_backup_plan()),
-        Action::BackupAll { plan: true, .. } => Some(Err(anyhow::anyhow!(
+        } => Some(Err(anyhow::anyhow!(
             "--plan does not write a file, drop --out"
         ))),
         Action::TslExport {
@@ -142,8 +142,8 @@ pub fn save_alb(backup: &FullBackup, out: &Path, replace: bool) -> Result<()> {
     Ok(())
 }
 
-fn print_backup_plan() -> Result<()> {
-    let layout = &PROFILE.backup;
+pub fn print_backup_plan(profile: &DeviceProfile) -> Result<()> {
+    let layout = &profile.backup;
     let mut count = 0;
     let mut payload = 0;
     let mut print = |label: String, address, size| -> Result<()> {
@@ -158,12 +158,12 @@ fn print_backup_plan() -> Result<()> {
         }
         Ok(())
     };
-    for block in layout.system_blocks {
+    for block in profile.format.system_blocks {
         print(format!("System%{}", block.name), block.address, block.size)?;
     }
     for &row in layout.stored_patch_rows {
         let base = layout.stored_patch_base(row)?;
-        for block in layout.patch_blocks {
+        for block in profile.format.patch_blocks {
             print(
                 format!("UserPatch({})%{}", row + 1, block.name),
                 block.offset.address(base)?,
@@ -179,7 +179,7 @@ fn print_backup_plan() -> Result<()> {
 pub fn temp_liveset(image: &PatchImage) -> Result<Vec<LiveSetPatch>> {
     Ok(vec![LiveSetPatch {
         memo: String::new(),
-        blocks: image_to_blocks(image, &PROFILE.backup)?,
+        blocks: image_to_blocks(image, FORMAT)?,
     }])
 }
 
@@ -211,7 +211,7 @@ fn export_presets(
         let key = key_for(name)?;
         let text = String::from_utf8(presets.read(&key)?)
             .with_context(|| format!("preset {key} is not UTF-8"))?;
-        let preset = decode_preset(&text, &PROFILE.patch_layout, PROFILE.temp_patch)?;
+        let preset = decode_preset(&text, FORMAT)?;
         println!(
             "patch {}:    {} ({key})",
             patches.len(),
@@ -220,7 +220,7 @@ fn export_presets(
         first.get_or_insert_with(|| preset.name.clone());
         patches.push(LiveSetPatch {
             memo: String::new(),
-            blocks: image_to_blocks(&preset.image, &PROFILE.backup)?,
+            blocks: image_to_blocks(&preset.image, FORMAT)?,
         });
     }
     let fallback = if names.len() == 1 {
@@ -257,8 +257,7 @@ pub fn load_tsl_images(file: &Path, index: Option<usize>) -> Result<Vec<(usize, 
             continue;
         };
         let (mut image, report) =
-            blocks_to_image(&patch.blocks, &PROFILE.patch_layout, &PROFILE.backup)
-                .with_context(|| format!("patch {position}"))?;
+            blocks_to_image(&patch.blocks, FORMAT).with_context(|| format!("patch {position}"))?;
         let normalised = ampghost_params::conform_to_official(&mut image)
             .with_context(|| format!("patch {position} fails the official ranges"))?;
         println!("patch {position}:    {}", image.name());
@@ -317,7 +316,7 @@ fn import_presets(
         if !replace && existing.contains(&key) {
             bail!("preset {key} already exists; pass --replace to overwrite it");
         }
-        let preset = Preset::new(name, PROFILE.name, SystemClock.timestamp(), image)?;
+        let preset = Preset::new(name, TSL_DEVICE, SystemClock.timestamp(), image)?;
         planned.push((key, preset));
     }
     for (key, preset) in planned {
@@ -325,7 +324,7 @@ fn import_presets(
             println!("would save preset {:?} as {key}", preset.name);
             continue;
         }
-        let encoded = encode_preset(&preset, PROFILE.temp_patch)?;
+        let encoded = encode_preset(&preset, FORMAT)?;
         presets.write(&key, encoded.as_bytes())?;
         println!("saved preset {:?} as {key}", preset.name);
     }
@@ -336,12 +335,11 @@ fn alb_info(file: &PathBuf) -> Result<()> {
     let text =
         std::fs::read_to_string(file).with_context(|| format!("reading {}", file.display()))?;
     let alb = decode_alb(&text)?;
-    let layout = &PROFILE.backup;
     println!("formatRev:  {}", alb.format_rev);
     println!("device:     {}", alb.device);
     println!("model:      {}", alb.model.as_deref().unwrap_or("-"));
     let mut problems = 0;
-    for block in layout.system_blocks {
+    for block in FORMAT.system_blocks {
         match alb
             .backup
             .system
@@ -371,7 +369,7 @@ fn alb_info(file: &PathBuf) -> Result<()> {
             println!("row {row}:      null");
             continue;
         };
-        for block in layout.patch_blocks {
+        for block in FORMAT.patch_blocks {
             match blocks.iter().find(|entry| entry.name == block.name) {
                 Some(entry) if entry.data.len() == block.len() => {}
                 Some(entry) => {
@@ -389,7 +387,7 @@ fn alb_info(file: &PathBuf) -> Result<()> {
                 }
             }
         }
-        let (mut image, _) = blocks_to_image(blocks, &PROFILE.patch_layout, layout)?;
+        let (mut image, _) = blocks_to_image(blocks, FORMAT)?;
         match ampghost_params::conform_to_official(&mut image) {
             Ok(normalised) => println!(
                 "row {row}:      {} ({} blocks, {} fixed values off official)",

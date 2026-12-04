@@ -2,6 +2,7 @@ mod address;
 mod blocks;
 mod channel;
 mod error;
+mod format;
 mod identity;
 mod patch;
 mod plan;
@@ -13,6 +14,7 @@ pub use address::{Address, Size};
 pub use blocks::{BackupLayout, MK2_PATCH_BLOCKS, MK2_SYSTEM_BLOCKS, PatchBlock, SystemBlock};
 pub use channel::{Channel, ProgramChangeMap, parse_current_channel};
 pub use error::ProtocolError;
+pub use format::{MK2_FORMAT, PatchFormat};
 pub use identity::{IDENTITY_REQUEST, Identity};
 pub use patch::{
     PATCH_NAME, PATCH_NAME_LEN, PatchAssembler, PatchImage, PatchLayout, PatchOffset, Span,

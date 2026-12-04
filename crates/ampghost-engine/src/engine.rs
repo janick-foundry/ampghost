@@ -488,7 +488,7 @@ impl Engine {
         let session = self.session()?;
         let profile = session.profile()?;
         let image = session.read_temp()?;
-        let bytes = encode_syx(&image, profile)?;
+        let bytes = encode_syx(&image, profile.format)?;
         self.backups.write(&key, &bytes)?;
         Ok(Event::BackupSaved { key, image })
     }
@@ -547,7 +547,7 @@ impl Engine {
         let profile = session.profile()?;
         let previous = session.read_temp()?;
         keep_status(profile, &previous, &mut image)?;
-        let bytes = encode_syx(&previous, profile)?;
+        let bytes = encode_syx(&previous, profile.format)?;
         self.backups.write(&key, &bytes)?;
         tracing::info!(%key, "temp backed up before reload");
         let session = self.session()?;
@@ -575,7 +575,7 @@ impl Engine {
         let layout = &profile.backup;
         let base = layout.stored_patch_base(row)?;
         let mut requests = Vec::new();
-        for block in layout.patch_blocks {
+        for block in profile.format.patch_blocks {
             let chunks = layout.chunk_requests(block.offset.address(base)?, block.size)?;
             requests.push((block, chunks));
         }
@@ -598,7 +598,7 @@ impl Engine {
             });
         }
         sink(Event::Progress(stage(done, total)));
-        let (image, report) = blocks_to_image(&blocks, &profile.patch_layout, layout)?;
+        let (image, report) = blocks_to_image(&blocks, profile.format)?;
         tracing::debug!(row, ?report, "stored row read");
         Ok(image)
     }
@@ -609,8 +609,8 @@ impl Engine {
         let request = profile.stored_name_request(channel)?;
         let bytes = session.read_exact(request)?;
         let mut image = PatchImage::from_data(
-            &profile.patch_layout,
-            vec![0; profile.patch_layout.data_len()],
+            &profile.format.patch_layout,
+            vec![0; profile.format.patch_layout.data_len()],
         )?;
         for (offset, byte) in PATCH_NAME.offsets().zip(bytes) {
             image.set(offset, byte)?;
@@ -656,7 +656,7 @@ impl Engine {
             return Err(EngineError::Cancelled);
         }
         let profile = self.session()?.profile()?;
-        let bytes = encode_syx(&image, profile)?;
+        let bytes = encode_syx(&image, profile.format)?;
         if self.backups.list()?.contains(&key) {
             return Err(StoreError::AlreadyExists(key).into());
         }
@@ -718,7 +718,7 @@ impl Engine {
         let profile = session.profile()?;
         let current = session.known_temp().ok_or(EngineError::TempUnknown)?;
         keep_status(profile, &current, &mut image)?;
-        let bytes = encode_syx(&current, profile)?;
+        let bytes = encode_syx(&current, profile.format)?;
         if self.backups.list()?.contains(&key) {
             return Err(StoreError::AlreadyExists(key).into());
         }
@@ -815,9 +815,10 @@ impl Engine {
 
     fn read_full_backup(&mut self, sink: &mut dyn FnMut(Event)) -> Result<FullBackup, EngineError> {
         let session = self.session()?;
-        let layout = session.profile()?.backup;
+        let profile = session.profile()?;
+        let layout = profile.backup;
         let mut regions = Vec::new();
-        for block in layout.system_blocks {
+        for block in profile.format.system_blocks {
             regions.push((None, block.name, block.address, block.size));
         }
         for row in 0..layout.stored_patch_slots {
@@ -825,7 +826,7 @@ impl Engine {
                 continue;
             }
             let base = layout.stored_patch_base(row)?;
-            for block in layout.patch_blocks {
+            for block in profile.format.patch_blocks {
                 regions.push((
                     Some(row),
                     block.name,
@@ -870,7 +871,7 @@ impl Engine {
         validate_key(key)?;
         let bytes = self.backups.read(key)?;
         let profile = self.session()?.profile()?;
-        Ok(decode_syx(&bytes, profile)?)
+        Ok(decode_syx(&bytes, profile.format)?)
     }
 
     fn restore_backup(
@@ -891,7 +892,7 @@ impl Engine {
         let mut image = session.read_temp()?;
         ampghost_params::conform_to_official(&mut image)?;
         let preset = Preset::new(name.clone(), profile.name, timestamp, image)?;
-        let text = encode_preset(&preset, profile.temp_patch)?;
+        let text = encode_preset(&preset, profile.format)?;
         self.presets.write(&key, text.as_bytes())?;
         Ok(Event::PresetSaved { key, name })
     }
@@ -905,7 +906,7 @@ impl Engine {
         let profile = OFFLINE_PROFILE;
         ampghost_params::conform_to_official(&mut image)?;
         let preset = Preset::new(name.clone(), profile.name, self.clock.timestamp(), image)?;
-        let text = encode_preset(&preset, profile.temp_patch)?;
+        let text = encode_preset(&preset, profile.format)?;
         self.presets.write(&key, text.as_bytes())?;
         Ok(Event::PresetSaved { key, name })
     }
@@ -923,10 +924,10 @@ impl Engine {
             validate_key(key)?;
             let text = String::from_utf8(self.presets.read(key)?)
                 .map_err(|_| EngineError::PresetEncoding)?;
-            let preset = decode_preset(&text, &profile.patch_layout, profile.temp_patch)?;
+            let preset = decode_preset(&text, profile.format)?;
             patches.push(LiveSetPatch {
                 memo: String::new(),
-                blocks: image_to_blocks(&preset.image, &profile.backup)?,
+                blocks: image_to_blocks(&preset.image, profile.format)?,
             });
         }
         let text = encode_tsl(name, &patches)?;
@@ -955,7 +956,7 @@ impl Engine {
             .as_ref()
             .and_then(|session| session.profile().ok());
         let profile = connected.unwrap_or(&KATANA_50_MK2);
-        let existing = decode_preset(&text, &profile.patch_layout, profile.temp_patch)?;
+        let existing = decode_preset(&text, profile.format)?;
         let (mut image, model) = if replace_sound {
             let session = self.session()?;
             let profile = session.profile()?;
@@ -969,7 +970,7 @@ impl Engine {
             image.set_name(patch_name)?;
         }
         let preset = Preset::new(name.clone(), model, existing.created, image)?;
-        let text = encode_preset(&preset, profile.temp_patch)?;
+        let text = encode_preset(&preset, profile.format)?;
         self.presets.write(&key, text.as_bytes())?;
         if key != previous {
             self.presets.delete(&previous)?;
@@ -993,7 +994,7 @@ impl Engine {
         let text = String::from_utf8(bytes).map_err(|_| EngineError::PresetEncoding)?;
         let session = self.session()?;
         let profile = session.profile()?;
-        let preset = decode_preset(&text, &profile.patch_layout, profile.temp_patch)?;
+        let preset = decode_preset(&text, profile.format)?;
         if preset.model != profile.name {
             tracing::warn!(model = %preset.model, "preset was saved for a different model");
         }
@@ -1065,8 +1066,8 @@ fn keep_status(
     temp: &PatchImage,
     image: &mut PatchImage,
 ) -> Result<(), EngineError> {
-    let layout = &profile.backup;
-    if let Some(status) = layout.patch_block(layout.status_block) {
+    let format = profile.format;
+    if let Some(status) = format.patch_block(format.status_block) {
         for offset in status.span().offsets() {
             if let Some(value) = temp.get(offset) {
                 image.set(offset, value)?;

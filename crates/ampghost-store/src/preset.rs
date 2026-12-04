@@ -1,4 +1,4 @@
-use ampghost_protocol::{Address, Dt1, PatchImage, PatchLayout};
+use ampghost_protocol::{Address, Dt1, PatchFormat, PatchImage};
 use serde::{Deserialize, Serialize};
 
 use crate::error::StoreError;
@@ -66,7 +66,8 @@ struct PacketFile {
     data: String,
 }
 
-pub fn encode_preset(preset: &Preset, base: Address) -> Result<String, StoreError> {
+pub fn encode_preset(preset: &Preset, format: &PatchFormat) -> Result<String, StoreError> {
+    let base = format.temp_patch;
     let packets = preset
         .image
         .to_packets(base)?
@@ -90,11 +91,7 @@ pub fn encode_preset(preset: &Preset, base: Address) -> Result<String, StoreErro
     Ok(serde_json::to_string_pretty(&file)?)
 }
 
-pub fn decode_preset(
-    text: &str,
-    layout: &'static PatchLayout,
-    base: Address,
-) -> Result<Preset, StoreError> {
+pub fn decode_preset(text: &str, format: &'static PatchFormat) -> Result<Preset, StoreError> {
     let file: PresetFile = serde_json::from_str(text)?;
     if file.format != PRESET_FORMAT || file.version != PRESET_VERSION {
         return Err(StoreError::Format {
@@ -110,7 +107,7 @@ pub fn decode_preset(
             Ok(Dt1::new(address, unhex(&packet.data)?)?)
         })
         .collect::<Result<Vec<_>, StoreError>>()?;
-    let image = PatchImage::from_packets(layout, base, &packets)?;
+    let image = PatchImage::from_packets(&format.patch_layout, format.temp_patch, &packets)?;
     Preset::new(file.name, file.model, file.created, image)
 }
 
