@@ -18,6 +18,7 @@ use crate::library::{numbered_name, shown_name};
 use crate::report;
 
 use super::Ui;
+use super::model::Trial;
 
 struct BatchItem {
     position: usize,
@@ -37,6 +38,14 @@ struct Batch {
 }
 
 impl Batch {
+    fn drop_planned(&mut self, name: &str) -> Option<String> {
+        let position = self
+            .planned
+            .iter()
+            .position(|planned| planned.name.eq_ignore_ascii_case(name))?;
+        self.planned.remove(position).replace
+    }
+
     fn plan(&mut self, item: BatchItem, replace: Option<String>) {
         let mut image = item.image;
         if let Err(error) = image.set_name(&item.name) {
@@ -248,30 +257,32 @@ impl Ui {
                 })
                 .collect(),
         );
-        let tried: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
+        self.model.borrow_mut().trial = Trial::Open;
         let try_ui = Rc::clone(self);
         let try_tones = Rc::clone(&tones);
-        let try_state = Rc::clone(&tried);
         let choice_ui = Rc::clone(self);
         let cancel_ui = Rc::clone(self);
         let actions = dialogs::ImportActions {
             can_try: self.can_write(),
             on_try: Box::new(move |index| {
                 if let Some(Some((image, _))) = try_tones.get(index) {
-                    try_ui.try_tone(image.clone(), &try_state);
+                    try_ui.try_tone(image.clone());
                 }
             }),
-            on_choice: Box::new(move |index, choice| match choice {
-                ImportChoice::Save { name, note } => {
-                    if let Some(Some((image, _))) = tones.get(index) {
-                        choice_ui.save_imported(image.clone(), &name, note);
+            on_choice: Box::new(move |index, choice| {
+                choice_ui.model.borrow_mut().trial.close(false);
+                match choice {
+                    ImportChoice::Save { name, note } => {
+                        if let Some(Some((image, _))) = tones.get(index) {
+                            choice_ui.save_imported(image.clone(), &name, note);
+                        }
                     }
+                    ImportChoice::SaveAll => choice_ui.save_all(&tones),
                 }
-                ImportChoice::SaveAll => choice_ui.save_all(&tones),
             }),
             on_cancel: Box::new(move || {
-                let key = tried.borrow_mut().take();
-                if let Some(key) = key {
+                let restore = cancel_ui.model.borrow_mut().trial.close(true);
+                if let Some(key) = restore {
                     cancel_ui.send(Command::RestoreBackup { key }, Job::RestoreTone);
                 }
             }),
@@ -279,7 +290,7 @@ impl Ui {
         dialogs::import_preset(&self.window, file, actions);
     }
 
-    fn try_tone(&self, image: PatchImage, tried: &RefCell<Option<String>>) {
+    fn try_tone(&self, image: PatchImage) {
         if !self.can_write() || self.is_busy() {
             self.toast(&tr("The amp is busy, try again"));
             return;
@@ -290,11 +301,12 @@ impl Ui {
         } else {
             name
         };
-        if tried.borrow().is_some() {
+        let tried = matches!(self.model.borrow().trial, Trial::Tried(_));
+        if tried {
             self.send(Command::WriteTemp(image), Job::SendTone(label));
         } else {
-            let key = self.backup_then(FollowUp::SendTone { image, name: label });
-            *tried.borrow_mut() = Some(key);
+            self.model.borrow_mut().trial = Trial::BackingUp;
+            self.backup_then(FollowUp::SendTone { image, name: label });
         }
     }
 
@@ -318,7 +330,10 @@ impl Ui {
             };
             let name = image.name().trim_end().to_owned();
             let name = if name.trim().is_empty() {
-                format!("Imported {}", position + 1)
+                trf(
+                    "Imported {number}",
+                    &[("number", &(position + 1).to_string())],
+                )
             } else {
                 name
             };
@@ -360,12 +375,11 @@ impl Ui {
                 match choice {
                     Conflict::Replace => {
                         let (_, existing) = batch.taken.remove(clash);
-                        if existing.is_none() {
-                            batch
-                                .planned
-                                .retain(|planned| !planned.name.eq_ignore_ascii_case(&item.name));
-                        }
-                        batch.plan(item, existing);
+                        let target = match existing {
+                            Some(key) => Some(key),
+                            None => batch.drop_planned(&item.name),
+                        };
+                        batch.plan(item, target);
                     }
                     Conflict::KeepBoth => match numbered.clone() {
                         Some(numbered) => {

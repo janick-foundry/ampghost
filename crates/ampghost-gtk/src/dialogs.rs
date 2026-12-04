@@ -153,7 +153,7 @@ impl EditForm {
             key: self.key.clone(),
             name: self.name.clone(),
             patch_name: (patch_changed || replace_sound).then_some(patch),
-            note: note_changed.then_some(note),
+            note: (note_changed || patch_changed).then_some(note),
             replace_sound,
         })
     }

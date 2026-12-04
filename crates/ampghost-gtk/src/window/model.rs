@@ -12,11 +12,43 @@ pub(super) struct Model {
     pub(super) applied_preset: Option<String>,
     pub(super) selected: &'static str,
     pub(super) pending_switch: Option<Channel>,
+    pub(super) trial: Trial,
     pub(super) failed_detect: bool,
     pub(super) held: Option<Held>,
     pub(super) lost_edits: Option<PatchImage>,
     pub(super) storing: Option<PendingStore>,
     pub(super) interrupted: Option<PendingStore>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(super) enum Trial {
+    #[default]
+    Closed,
+    Open,
+    BackingUp,
+    Tried(String),
+    Abandoned,
+}
+
+impl Trial {
+    pub(super) fn backup_failed(&mut self) {
+        *self = match std::mem::take(self) {
+            Self::BackingUp => Self::Open,
+            Self::Abandoned => Self::Closed,
+            other => other,
+        };
+    }
+
+    pub(super) fn close(&mut self, cancelled: bool) -> Option<String> {
+        match std::mem::take(self) {
+            Self::Tried(key) if cancelled => Some(key),
+            Self::BackingUp if cancelled => {
+                *self = Self::Abandoned;
+                None
+            }
+            _ => None,
+        }
+    }
 }
 
 pub(super) struct Held {

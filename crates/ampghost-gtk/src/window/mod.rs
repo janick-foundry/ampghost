@@ -36,7 +36,7 @@ mod transfer;
 
 use chain::{Card, build_blocks_row, chain_picker};
 use detail::{build_detail, build_editor};
-use model::{Held, Model, editable_differs, writable};
+use model::{Held, Model, Trial, editable_differs, writable};
 use sidebar::{build_sidebar, build_split};
 use status::{build_channels, build_header};
 
@@ -414,7 +414,18 @@ impl Ui {
             Event::ChannelSwitched(outcome) => self.on_channel_switched(outcome),
             Event::BackupSaved { key, image } => {
                 self.set_image(image);
-                if let Some(Job::Backup(follow_up)) = job {
+                if let Some(Job::Backup(follow_up @ FollowUp::SendTone { .. })) = &job {
+                    let trial = std::mem::take(&mut self.model.borrow_mut().trial);
+                    if trial == Trial::Abandoned {
+                        tracing::info!(%key, "import cancelled before the tone was sent");
+                    } else {
+                        self.model.borrow_mut().trial = match trial {
+                            Trial::BackingUp => Trial::Tried(key.clone()),
+                            other => other,
+                        };
+                        self.run_follow_up(follow_up.clone());
+                    }
+                } else if let Some(Job::Backup(follow_up)) = job {
                     self.run_follow_up(follow_up);
                 } else {
                     tracing::info!(%key, "temp backed up");
@@ -522,20 +533,20 @@ impl Ui {
             Some(Job::SaveTones { skipped, failed }) => (*skipped, *failed),
             _ => (0, 0),
         };
-        let mut text = trf("Saved {count} presets", &[("count", &saved.to_string())]);
+        let mut parts = vec![trf(
+            "Presets saved: {count}",
+            &[("count", &saved.to_string())],
+        )];
         if skipped > 0 {
-            text.push_str(&trf(
-                ", skipped {count}",
-                &[("count", &skipped.to_string())],
-            ));
+            parts.push(trf("Skipped: {count}", &[("count", &skipped.to_string())]));
         }
         if failed > 0 {
-            text.push_str(&trf(
-                ", {count} could not be imported",
+            parts.push(trf(
+                "Could not be imported: {count}",
                 &[("count", &failed.to_string())],
             ));
         }
-        self.toast(&text);
+        self.toast(&parts.join(". "));
         self.send(Command::ListPresets, Job::ListPresets);
     }
 
@@ -591,7 +602,7 @@ impl Ui {
             self.send(Command::ReadTemp, Job::ReadTemp);
         } else {
             self.toast(&trf(
-                "Could not save all presets: {error}",
+                "Saving stopped at an error, the presets before it were saved: {error}",
                 &[("error", &report::chain(error))],
             ));
             self.send(Command::ListPresets, Job::ListPresets);
@@ -638,6 +649,7 @@ impl Ui {
                 self.send(Command::Detect, Job::Detect);
             }
             (Some(Job::Backup(_)), _) => {
+                self.model.borrow_mut().trial.backup_failed();
                 self.toast(&trf(
                     "Could not back up the current sound, nothing was changed: {error}",
                     &[("error", &report::chain(error))],

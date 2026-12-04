@@ -232,7 +232,7 @@ impl Driver {
                     other => bail!("unexpected engine event {other:?}"),
                 }
             }
-            Action::PresetSave { name } => match self.request(save_preset(name))? {
+            Action::PresetSave { name } => match self.request(save_preset(name)?)? {
                 Event::PresetSaved { key, name } => println!("saved preset {name:?} as {key}"),
                 other => bail!("unexpected engine event {other:?}"),
             },
@@ -476,11 +476,11 @@ fn print_preset(entry: &PresetEntry) {
     );
 }
 
-fn save_preset(name: String) -> Command {
-    Command::SavePreset {
+fn save_preset(name: String) -> Result<Command> {
+    Ok(Command::SavePreset {
+        replace: Some(key_for(&name)?),
         patch_name: Some(name.clone()),
         name,
         note: None,
-        replace: None,
-    }
+    })
 }
