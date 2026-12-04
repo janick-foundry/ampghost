@@ -475,7 +475,8 @@ pub fn show_error(parent: &impl IsA<gtk::Widget>, title: &str, body: &str) {
 
 struct ImportForm {
     tones: ToneFile,
-    dropdown: gtk::DropDown,
+    picker: Option<gtk::DropDown>,
+    source: gtk::Label,
     patch: gtk::Entry,
     hint: gtk::Label,
     note: gtk::TextView,
@@ -483,10 +484,15 @@ struct ImportForm {
 }
 
 impl ImportForm {
-    fn selected(&self) -> Option<&crate::files::Tone> {
-        usize::try_from(self.dropdown.selected())
+    fn index(&self) -> Option<usize> {
+        self.picker
+            .as_ref()
+            .map_or(Ok(0), |picker| usize::try_from(picker.selected()))
             .ok()
-            .and_then(|index| self.tones.tones.get(index))
+    }
+
+    fn selected(&self) -> Option<&crate::files::Tone> {
+        self.index().and_then(|index| self.tones.tones.get(index))
     }
 
     fn load_selected(&self) {
@@ -538,13 +544,29 @@ impl ImportForm {
 }
 
 fn import_form(tones: ToneFile) -> ImportForm {
-    let labels: Vec<&str> = tones.tones.iter().map(|tone| tone.label.as_str()).collect();
-    let dropdown = gtk::DropDown::from_strings(&labels);
-    dropdown.update_property(&[gtk::accessible::Property::Label(&tr("Patch"))]);
-    dropdown.set_visible(tones.tones.len() > 1);
+    let picker = (tones.tones.len() > 1).then(|| {
+        let labels: Vec<&str> = tones.tones.iter().map(|tone| tone.label.as_str()).collect();
+        let picker = gtk::DropDown::from_strings(&labels);
+        picker.update_property(&[gtk::accessible::Property::Label(&tr("Patch"))]);
+        picker
+    });
+    let single = tones
+        .tones
+        .first()
+        .and_then(|tone| tone.loaded.as_ref().ok())
+        .map(|(image, _)| image.name().trim().to_owned())
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| tr("(no name)"));
+    let source = gtk::Label::builder()
+        .label(single)
+        .xalign(0.0)
+        .ellipsize(gtk::pango::EllipsizeMode::End)
+        .css_classes(["heading"])
+        .build();
     ImportForm {
         tones,
-        dropdown,
+        picker,
+        source,
         patch: patch_name_entry("", true),
         hint: gtk::Label::builder()
             .xalign(0.0)
@@ -574,11 +596,16 @@ pub fn import_preset(parent: &impl IsA<gtk::Widget>, file: ToneFile, actions: Im
     let form = Rc::new(import_form(file));
     let try_button = gtk::Button::builder()
         .label(tr("Try on Amp"))
-        .halign(gtk::Align::Start)
+        .valign(gtk::Align::Center)
         .build();
     let pick = gtk::Box::new(gtk::Orientation::Horizontal, 12);
-    form.dropdown.set_hexpand(true);
-    pick.append(&form.dropdown);
+    if let Some(picker) = &form.picker {
+        picker.set_hexpand(true);
+        pick.append(picker);
+    } else {
+        form.source.set_hexpand(true);
+        pick.append(&form.source);
+    }
     pick.append(&try_button);
     let content = gtk::Box::new(gtk::Orientation::Vertical, 12);
     content.append(&pick);
@@ -612,10 +639,12 @@ pub fn import_preset(parent: &impl IsA<gtk::Widget>, file: ToneFile, actions: Im
     let pick_form = Rc::clone(&form);
     let pick_dialog = dialog.clone();
     let pick_try = try_button.clone();
-    form.dropdown.connect_selected_notify(move |_| {
-        pick_form.load_selected();
-        pick_form.refresh(&pick_dialog, &pick_try, can_try);
-    });
+    if let Some(picker) = &form.picker {
+        picker.connect_selected_notify(move |_| {
+            pick_form.load_selected();
+            pick_form.refresh(&pick_dialog, &pick_try, can_try);
+        });
+    }
     let ImportActions {
         on_try,
         on_choice,
@@ -624,7 +653,7 @@ pub fn import_preset(parent: &impl IsA<gtk::Widget>, file: ToneFile, actions: Im
     } = actions;
     let try_form = Rc::clone(&form);
     try_button.connect_clicked(move |_| {
-        if let Ok(index) = usize::try_from(try_form.dropdown.selected()) {
+        if let Some(index) = try_form.index() {
             on_try(index);
         }
     });
@@ -634,8 +663,8 @@ pub fn import_preset(parent: &impl IsA<gtk::Widget>, file: ToneFile, actions: Im
             on_cancel();
             return;
         }
-        let index = usize::try_from(response_form.dropdown.selected()).ok();
-        if let (Some(index), Some(choice)) = (index, response_form.choice(response)) {
+        if let (Some(index), Some(choice)) = (response_form.index(), response_form.choice(response))
+        {
             on_choice(index, choice);
         }
     });
