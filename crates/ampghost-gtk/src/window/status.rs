@@ -268,7 +268,7 @@ impl Ui {
                 page.set_icon_name(Some("ampghost-warning-symbolic"));
                 page.set_title(&tr("This Model Is Not Supported Yet"));
                 page.set_description(Some(&trf(
-                    "AmpGhost currently supports only the MK II series.\nDetected identity: {identity}\nAll writes are disabled.",
+                    "AmpGhost does not know this amp model yet, so it will not write anything to it.\nDetected identity: {identity}",
                     &[("identity", &device.identity.hex())],
                 )));
             }
