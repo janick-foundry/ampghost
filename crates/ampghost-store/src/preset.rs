@@ -14,6 +14,7 @@ pub struct Preset {
     pub model: String,
     pub created: String,
     pub image: PatchImage,
+    pub note: Option<String>,
 }
 
 impl Preset {
@@ -35,7 +36,13 @@ impl Preset {
             model: model.into(),
             created: created.into(),
             image,
+            note: None,
         })
+    }
+
+    #[must_use]
+    pub fn with_note(self, note: Option<String>) -> Self {
+        Self { note, ..self }
     }
 }
 
@@ -45,6 +52,7 @@ pub struct PresetSummary {
     pub model: String,
     pub created: String,
     pub patch_name: String,
+    pub note: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -55,6 +63,8 @@ struct PresetFile {
     model: String,
     created: String,
     patch_name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    note: Option<String>,
     base: String,
     data_bytes: usize,
     packets: Vec<PacketFile>,
@@ -84,6 +94,7 @@ pub fn encode_preset(preset: &Preset, format: &PatchFormat) -> Result<String, St
         model: preset.model.clone(),
         created: preset.created.clone(),
         patch_name: preset.image.name(),
+        note: preset.note.clone(),
         base: hex(&base.bytes()),
         data_bytes: preset.image.data().len(),
         packets,
@@ -108,7 +119,7 @@ pub fn decode_preset(text: &str, format: &'static PatchFormat) -> Result<Preset,
         })
         .collect::<Result<Vec<_>, StoreError>>()?;
     let image = PatchImage::from_packets(&format.patch_layout, format.temp_patch, &packets)?;
-    Preset::new(file.name, file.model, file.created, image)
+    Ok(Preset::new(file.name, file.model, file.created, image)?.with_note(file.note))
 }
 
 pub fn read_preset_summary(text: &str) -> Result<PresetSummary, StoreError> {
@@ -124,6 +135,7 @@ pub fn read_preset_summary(text: &str) -> Result<PresetSummary, StoreError> {
         model: file.model,
         created: file.created,
         patch_name: file.patch_name,
+        note: file.note,
     })
 }
 

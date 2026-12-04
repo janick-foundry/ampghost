@@ -269,8 +269,14 @@ impl Engine {
                 backup,
                 stamp,
             } => self.restore_channel(channel, backup, &stamp, sink),
-            Command::SavePreset { name } => self.save_preset(name),
-            Command::SaveImportedPreset { name, image } => self.save_imported_preset(name, image),
+            Command::SavePreset {
+                name,
+                patch_name,
+                note,
+            } => self.save_preset(name, patch_name.as_deref(), note),
+            Command::SaveImportedPreset { name, image, note } => {
+                self.save_imported_preset(name, image, note)
+            }
             Command::ExportLiveset { keys, name } => self.export_liveset(&keys, &name),
             Command::ApplyPreset { key } => self.apply_preset(key, sink),
             Command::EditPreset(edit) => self.edit_preset(edit),
@@ -472,6 +478,7 @@ impl Engine {
                     model: summary.model,
                     created: summary.created,
                     patch_name: summary.patch_name,
+                    note: summary.note,
                 }
             } else {
                 tracing::warn!(%key, "unreadable preset file");
@@ -481,11 +488,19 @@ impl Engine {
                     model: String::new(),
                     created: String::new(),
                     patch_name: String::new(),
+                    note: None,
                 }
             };
             entries.push(entry);
         }
-        entries.sort_by_key(|entry| entry.name.to_lowercase());
+        entries.sort_by_key(|entry| {
+            let shown = entry.patch_name.trim_end();
+            if shown.is_empty() {
+                entry.name.to_lowercase()
+            } else {
+                shown.to_lowercase()
+            }
+        });
         Ok(entries)
     }
 
@@ -890,14 +905,22 @@ impl Engine {
         Ok(Event::Restored { key, outcome })
     }
 
-    fn save_preset(&mut self, name: String) -> Result<Event, EngineError> {
+    fn save_preset(
+        &mut self,
+        name: String,
+        patch_name: Option<&str>,
+        note: Option<String>,
+    ) -> Result<Event, EngineError> {
         let key = preset_key(&name)?;
         let timestamp = self.clock.timestamp();
         let session = self.session()?;
         let profile = session.profile()?;
         let mut image = session.read_temp()?;
         ampghost_params::conform_to_official(&mut image)?;
-        let preset = Preset::new(name.clone(), profile.name, timestamp, image)?;
+        if let Some(patch_name) = patch_name {
+            image.set_name(patch_name)?;
+        }
+        let preset = Preset::new(name.clone(), profile.name, timestamp, image)?.with_note(note);
         let text = encode_preset(&preset, profile.format)?;
         self.presets.write(&key, text.as_bytes())?;
         Ok(Event::PresetSaved { key, name })
@@ -907,11 +930,13 @@ impl Engine {
         &mut self,
         name: String,
         mut image: PatchImage,
+        note: Option<String>,
     ) -> Result<Event, EngineError> {
         let key = preset_key(&name)?;
         let profile = self.connected_profile()?;
         ampghost_params::conform_to_official(&mut image)?;
-        let preset = Preset::new(name.clone(), profile.name, self.clock.timestamp(), image)?;
+        let preset =
+            Preset::new(name.clone(), profile.name, self.clock.timestamp(), image)?.with_note(note);
         let text = encode_preset(&preset, profile.format)?;
         self.presets.write(&key, text.as_bytes())?;
         Ok(Event::PresetSaved { key, name })
@@ -948,6 +973,7 @@ impl Engine {
             key: previous,
             name,
             patch_name,
+            note,
             replace_sound,
         } = edit;
         validate_key(&previous)?;
@@ -971,13 +997,15 @@ impl Engine {
         if let Some(patch_name) = patch_name.as_deref() {
             image.set_name(patch_name)?;
         }
-        let preset = Preset::new(name.clone(), model, existing.created, image)?;
+        let note = note.or(existing.note);
+        let preset =
+            Preset::new(name.clone(), model, existing.created, image)?.with_note(note.clone());
         let text = encode_preset(&preset, profile.format)?;
         self.presets.write(&key, text.as_bytes())?;
         if key != previous {
             self.presets.delete(&previous)?;
         }
-        tracing::info!(%previous, %key, %name, ?patch_name, replace_sound, "preset edited");
+        tracing::info!(%previous, %key, %name, ?patch_name, noted = note.is_some(), replace_sound, "preset edited");
         Ok(Event::PresetEdited {
             previous,
             key,

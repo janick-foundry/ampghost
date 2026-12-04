@@ -232,7 +232,7 @@ impl Driver {
                     other => bail!("unexpected engine event {other:?}"),
                 }
             }
-            Action::PresetSave { name } => match self.request(Command::SavePreset { name })? {
+            Action::PresetSave { name } => match self.request(save_preset(name))? {
                 Event::PresetSaved { key, name } => println!("saved preset {name:?} as {key}"),
                 other => bail!("unexpected engine event {other:?}"),
             },
@@ -466,4 +466,12 @@ fn read_value(param: &Param, image: &PatchImage) -> Result<u16> {
 fn default_backup_key() -> String {
     let stamp = SystemClock.timestamp().replace(':', "-");
     format!("temp-{stamp}.syx")
+}
+
+fn save_preset(name: String) -> Command {
+    Command::SavePreset {
+        name,
+        patch_name: None,
+        note: None,
+    }
 }

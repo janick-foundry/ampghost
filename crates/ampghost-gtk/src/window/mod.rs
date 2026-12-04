@@ -71,8 +71,11 @@ pub struct Ui {
     detail_title: gtk::Label,
     detail_subtitle: gtk::Label,
     detail_clamp: adw::Clamp,
-    preset_list: gtk::ListBox,
+    preset_list: adw::Sidebar,
     preset_search: gtk::SearchEntry,
+    preset_empty: gtk::Label,
+    preset_filter: gtk::CustomFilter,
+    preset_menu: gio::Menu,
     sidebar: gtk::Box,
     engine: RefCell<Option<EngineHandle>>,
     model: RefCell<Model>,
@@ -171,24 +174,6 @@ fn install_actions(app: &adw::Application, ui: &Rc<Ui>) {
         }
     });
     ui.window.add_action(&switch);
-    let apply = gio::SimpleAction::new("apply-preset", Some(glib::VariantTy::STRING));
-    let apply_ui = Rc::clone(ui);
-    apply.connect_activate(move |_, parameter| {
-        let Some(key) = parameter.and_then(glib::Variant::get::<String>) else {
-            return;
-        };
-        let entry = apply_ui
-            .model
-            .borrow()
-            .presets
-            .iter()
-            .find(|entry| entry.key == key)
-            .cloned();
-        if let Some(entry) = entry {
-            apply_ui.apply_preset(entry);
-        }
-    });
-    ui.window.add_action(&apply);
     let undo_chain = gio::SimpleAction::new("undo-chain", Some(glib::VariantTy::BYTE));
     let undo_ui = Rc::clone(ui);
     undo_chain.connect_activate(move |_, parameter| {
@@ -247,7 +232,7 @@ impl Ui {
     ) -> Rc<Self> {
         let (header, title, status_label, light, content_toggle) = build_header();
         let (channel_section, channel_buttons, save_button) = build_channels();
-        let (sidebar, preset_search, preset_list) = build_sidebar();
+        let library = build_sidebar();
         let chain_picker = chain_picker();
         let (chain, chain_box, output, extras_box) = build_blocks_row(&chain_picker);
         let detail = build_detail();
@@ -266,7 +251,7 @@ impl Ui {
         stack.add_named(&status_page, Some("status"));
         stack.add_named(&editor, Some("editor"));
 
-        let split = build_split(&sidebar, &header, &stack, &content_toggle);
+        let split = build_split(&library.root, &header, &stack, &content_toggle);
         let toasts = adw::ToastOverlay::new();
         toasts.set_child(Some(&split));
         let window = adw::ApplicationWindow::builder()
@@ -311,9 +296,12 @@ impl Ui {
             detail_title: detail.title,
             detail_subtitle: detail.subtitle,
             detail_clamp: detail.clamp.clone(),
-            preset_list,
-            preset_search,
-            sidebar,
+            preset_list: library.list,
+            preset_search: library.search,
+            preset_empty: library.empty,
+            preset_filter: library.filter,
+            preset_menu: library.menu,
+            sidebar: library.root,
             engine: RefCell::new(Some(engine)),
             model: RefCell::new(Model {
                 selected: "amp",
@@ -444,8 +432,15 @@ impl Ui {
                 ..
             } => self.on_preset_edited(&previous, key, replaced),
             Event::PresetDeleted { key } => self.on_preset_deleted(&key),
-            Event::PresetApplied { name, outcome, .. } => {
+            Event::PresetApplied { key, name, outcome } => {
+                let patch = outcome.image.name();
+                let name = if patch.trim_end().is_empty() {
+                    name
+                } else {
+                    patch.trim_end().to_owned()
+                };
                 self.set_clean_image(outcome.image);
+                self.model.borrow_mut().applied_preset = Some(key);
                 let text = if outcome.attempts > 1 {
                     trf(
                         "Applied “{name}” (verified after a retry)",
@@ -554,6 +549,7 @@ impl Ui {
         {
             let mut model = self.model.borrow_mut();
             model.device = Some(report.device);
+            model.applied_preset = None;
             model.channel = report.current_channel;
             model.image = None;
             model.baseline = None;
@@ -704,6 +700,7 @@ impl Ui {
                 }
             }
             model.device = None;
+            model.applied_preset = None;
             model.channel = None;
             model.image = None;
             model.baseline = None;
@@ -791,6 +788,7 @@ impl Ui {
 
     fn set_clean_image(&self, image: PatchImage) {
         let mut model = self.model.borrow_mut();
+        model.applied_preset = None;
         model.baseline = Some(image.clone());
         model.image = Some(image);
     }
@@ -816,6 +814,7 @@ impl Ui {
         self.drop_pending_writes("channel changed on the amp");
         {
             let mut model = self.model.borrow_mut();
+            model.applied_preset = None;
             model.channel = Some(switch.channel);
             model.baseline = Some(switch.temp.clone());
             model.image = Some(switch.temp);
@@ -864,6 +863,7 @@ impl Ui {
         self.refresh_header();
         self.refresh_chain();
         self.refresh_params();
+        self.refresh_library_selection();
         self.refresh_sensitivity();
     }
 
@@ -881,7 +881,7 @@ impl Ui {
             button.set_sensitive(writable && available && !busy);
         }
         self.preset_list.set_sensitive(writable && !busy);
-        let chosen = self.chosen_entry().is_some();
+        let chosen = self.menu_entry().is_some();
         for (name, enabled) in [
             ("edit-preset", writable && !busy && chosen),
             ("delete-preset", writable && !busy && chosen),

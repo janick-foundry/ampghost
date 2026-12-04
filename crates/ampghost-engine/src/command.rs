@@ -73,10 +73,13 @@ pub enum Command {
     },
     SavePreset {
         name: String,
+        patch_name: Option<String>,
+        note: Option<String>,
     },
     SaveImportedPreset {
         name: String,
         image: PatchImage,
+        note: Option<String>,
     },
     ExportLiveset {
         keys: Vec<String>,
@@ -187,6 +190,7 @@ pub struct PresetEdit {
     pub key: String,
     pub name: String,
     pub patch_name: Option<String>,
+    pub note: Option<String>,
     pub replace_sound: bool,
 }
 
@@ -197,6 +201,7 @@ pub struct PresetEntry {
     pub model: String,
     pub created: String,
     pub patch_name: String,
+    pub note: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

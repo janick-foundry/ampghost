@@ -47,110 +47,124 @@ pub fn confirm_switch(
     dialog.present(Some(parent));
 }
 
-pub fn ask_preset_name(
+pub struct NewPreset<'a> {
+    pub title: &'a str,
+    pub body: &'a str,
+    pub name: &'a str,
+    pub note: &'a str,
+}
+
+pub fn ask_new_preset(
     parent: &impl IsA<gtk::Widget>,
-    suggestion: &str,
-    on_name: impl Fn(String) + 'static,
+    draft: &NewPreset<'_>,
+    on_save: impl Fn(String, Option<String>) + 'static,
 ) {
-    let dialog = adw::AlertDialog::new(
-        Some(&tr("Save Current Sound as Preset")),
-        Some(&tr(
-            "The preset is stored on this computer. Amp channels are not changed.",
-        )),
-    );
-    let entry = gtk::Entry::builder()
-        .text(suggestion)
-        .activates_default(true)
-        .placeholder_text(tr("Preset Name"))
+    let dialog = adw::AlertDialog::new(Some(draft.title), Some(draft.body));
+    dialog.set_prefer_wide_layout(true);
+    let patch = patch_name_entry(draft.name.trim_end(), true);
+    let hint = gtk::Label::builder()
+        .xalign(0.0)
+        .wrap(true)
+        .css_classes(["caption", "dim-label"])
         .build();
-    entry.update_property(&[gtk::accessible::Property::Label(&tr("Preset Name"))]);
-    dialog.set_extra_child(Some(&entry));
+    let note = note_view(draft.note.trim());
+    dialog.set_extra_child(Some(&preset_form_content(&patch, &hint, &note, None)));
     dialog.add_responses(&[("cancel", &tr("Cancel")), ("save", &tr("Save"))]);
     dialog.set_response_appearance("save", adw::ResponseAppearance::Suggested);
     dialog.set_default_response(Some("save"));
     dialog.set_close_response("cancel");
-    let handler_entry = entry.clone();
+    let sync_dialog = dialog.clone();
+    let sync_hint = hint.clone();
+    let sync = move |entry: &gtk::Entry| {
+        let valid = show_name_hint(entry, &sync_hint);
+        sync_dialog.set_response_enabled("save", valid);
+    };
+    sync(&patch);
+    patch.connect_changed(sync);
+    let response_patch = patch.clone();
     dialog.connect_response(None, move |_, response| {
-        let name = handler_entry.text().trim().to_owned();
-        if response == "save" && !name.is_empty() {
-            on_name(name);
+        if response != "save" {
+            return;
+        }
+        let name = response_patch.text().trim_end().to_owned();
+        let text = text_of(&note);
+        if !name.trim().is_empty() && validate_patch_name(&name).is_ok() {
+            on_save(name, (!text.is_empty()).then_some(text));
         }
     });
-    let sync_dialog = dialog.clone();
-    entry.connect_changed(move |entry| {
-        sync_dialog.set_response_enabled("save", !entry.text().trim().is_empty());
-    });
     dialog.present(Some(parent));
-    entry.grab_focus();
+    patch.grab_focus();
 }
 
-const PRESET_NAME_MAX: i32 = 64;
+fn text_of(view: &gtk::TextView) -> String {
+    let buffer = view.buffer();
+    buffer
+        .text(&buffer.start_iter(), &buffer.end_iter(), false)
+        .trim()
+        .to_owned()
+}
 
 struct EditForm {
     key: String,
-    original_name: String,
+    name: String,
     original_patch: String,
-    taken: Vec<String>,
+    original_note: String,
     amp_ready: bool,
-    name: gtk::Entry,
-    name_hint: gtk::Label,
     patch: gtk::Entry,
     patch_hint: gtk::Label,
+    note: gtk::TextView,
     replace: adw::SwitchRow,
 }
 
 impl EditForm {
-    fn name_text(&self) -> String {
-        self.name.text().trim().to_owned()
-    }
-
     fn patch_text(&self) -> String {
         self.patch.text().trim_end().to_owned()
     }
 
-    fn name_clashes(&self, name: &str) -> bool {
-        self.taken
-            .iter()
-            .any(|other| other.eq_ignore_ascii_case(name))
-    }
-
-    fn show_hints(&self) {
-        let name = self.name_text();
-        let clash = self.name_clashes(&name);
-        self.name_hint.set_visible(clash);
-        if clash {
-            self.name.add_css_class("error");
-            self.name_hint.set_text(&trf(
-                "A preset named “{name}” already exists.",
-                &[("name", &name)],
-            ));
-        } else {
-            self.name.remove_css_class("error");
-        }
-        show_name_hint(&self.patch, &self.patch_hint);
+    fn note_text(&self) -> String {
+        text_of(&self.note)
     }
 
     fn edit(&self) -> Option<PresetEdit> {
-        let name = self.name_text();
         let patch = self.patch_text();
+        let note = self.note_text();
         let replace_sound = self.amp_ready && self.replace.is_active();
-        let name_ok =
-            !name.is_empty() && !name.chars().any(char::is_control) && !self.name_clashes(&name);
         let patch_changed = patch != self.original_patch;
-        let changed = name != self.original_name || patch_changed || replace_sound;
-        if !name_ok || validate_patch_name(&patch).is_err() || !changed {
+        let note_changed = note != self.original_note;
+        let changed = patch_changed || note_changed || replace_sound;
+        if patch.trim().is_empty() || validate_patch_name(&patch).is_err() || !changed {
             return None;
         }
         Some(PresetEdit {
             key: self.key.clone(),
-            name,
+            name: self.name.clone(),
             patch_name: (patch_changed || replace_sound).then_some(patch),
+            note: note_changed.then_some(note),
             replace_sound,
         })
     }
 }
 
-fn edit_form_content(form: &EditForm) -> gtk::Box {
+fn note_view(current: &str) -> gtk::TextView {
+    let view = gtk::TextView::builder()
+        .wrap_mode(gtk::WrapMode::WordChar)
+        .accepts_tab(false)
+        .top_margin(8)
+        .bottom_margin(8)
+        .left_margin(8)
+        .right_margin(8)
+        .build();
+    view.buffer().set_text(current);
+    view.update_property(&[gtk::accessible::Property::Label(&tr("Note"))]);
+    view
+}
+
+fn preset_form_content(
+    patch: &gtk::Entry,
+    hint: &gtk::Label,
+    note: &gtk::TextView,
+    replace: Option<&adw::SwitchRow>,
+) -> gtk::Box {
     let content = gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
         .spacing(6)
@@ -163,26 +177,46 @@ fn edit_form_content(form: &EditForm) -> gtk::Box {
             .css_classes(["heading"])
             .build()
     };
-    content.append(&heading(&tr("Preset name")));
-    content.append(&form.name);
-    content.append(&form.name_hint);
-    content.append(&heading(&tr("Patch name")));
-    content.append(&form.patch);
-    content.append(&form.patch_hint);
-    let options = gtk::ListBox::builder()
-        .selection_mode(gtk::SelectionMode::None)
-        .margin_top(12)
-        .css_classes(["boxed-list"])
+    content.append(&heading(&tr("Name")));
+    content.append(patch);
+    content.append(hint);
+    content.append(&heading(&tr("Note")));
+    let scroller = gtk::ScrolledWindow::builder()
+        .hscrollbar_policy(gtk::PolicyType::Never)
+        .min_content_height(NOTE_MIN_HEIGHT)
+        .max_content_height(NOTE_MAX_HEIGHT)
+        .propagate_natural_height(true)
+        .child(note)
         .build();
-    options.append(&form.replace);
-    content.append(&options);
+    content.append(&gtk::Frame::builder().child(&scroller).build());
+    content.append(
+        &gtk::Label::builder()
+            .label(tr("Optional. Shown under the name in the preset list."))
+            .xalign(0.0)
+            .wrap(true)
+            .css_classes(["caption", "dim-label"])
+            .build(),
+    );
+    if let Some(replace) = replace {
+        let options = gtk::ListBox::builder()
+            .selection_mode(gtk::SelectionMode::None)
+            .margin_top(12)
+            .css_classes(["boxed-list"])
+            .build();
+        options.append(replace);
+        content.append(&options);
+    }
     content
 }
+
+const NOTE_MIN_HEIGHT: i32 = 96;
+
+const NOTE_MAX_HEIGHT: i32 = 240;
 
 pub fn edit_preset(
     parent: &impl IsA<gtk::Widget>,
     preset: &PresetEntry,
-    taken: Vec<String>,
+    note: &str,
     amp_ready: bool,
     on_save: impl Fn(PresetEdit) + 'static,
 ) {
@@ -192,26 +226,7 @@ pub fn edit_preset(
             "Changes the preset on this computer. Amp channels are not changed.",
         )),
     );
-    let name = gtk::Entry::builder()
-        .text(&preset.name)
-        .max_length(PRESET_NAME_MAX)
-        .activates_default(true)
-        .placeholder_text(tr("Preset Name"))
-        .build();
-    name.update_property(&[gtk::accessible::Property::Label(&tr("Preset Name"))]);
-    let hint = || {
-        gtk::Label::builder()
-            .xalign(0.0)
-            .wrap(true)
-            .css_classes(["caption", "dim-label"])
-            .build()
-    };
-    let name_hint = gtk::Label::builder()
-        .xalign(0.0)
-        .wrap(true)
-        .visible(false)
-        .css_classes(["caption", "error"])
-        .build();
+    dialog.set_prefer_wide_layout(true);
     let replace = adw::SwitchRow::builder()
         .title(tr("Replace sound with the current amp sound"))
         .sensitive(amp_ready)
@@ -221,17 +236,25 @@ pub fn edit_preset(
     }
     let form = Rc::new(EditForm {
         key: preset.key.clone(),
-        original_name: preset.name.clone(),
+        name: preset.name.clone(),
         original_patch: preset.patch_name.trim_end().to_owned(),
-        taken,
+        original_note: note.trim().to_owned(),
         amp_ready,
-        name,
-        name_hint,
         patch: patch_name_entry(preset.patch_name.trim_end(), true),
-        patch_hint: hint(),
+        patch_hint: gtk::Label::builder()
+            .xalign(0.0)
+            .wrap(true)
+            .css_classes(["caption", "dim-label"])
+            .build(),
+        note: note_view(note.trim()),
         replace,
     });
-    dialog.set_extra_child(Some(&edit_form_content(&form)));
+    dialog.set_extra_child(Some(&preset_form_content(
+        &form.patch,
+        &form.patch_hint,
+        &form.note,
+        Some(&form.replace),
+    )));
     dialog.add_responses(&[("cancel", &tr("Cancel")), ("save", &tr("Save"))]);
     dialog.set_response_appearance("save", adw::ResponseAppearance::Suggested);
     dialog.set_default_response(Some("save"));
@@ -240,16 +263,16 @@ pub fn edit_preset(
         let form = Rc::clone(&form);
         let dialog = dialog.clone();
         move || {
-            form.show_hints();
+            show_name_hint(&form.patch, &form.patch_hint);
             dialog.set_response_enabled("save", form.edit().is_some());
         }
     };
     sync();
     let sync = Rc::new(sync);
-    for entry in [&form.name, &form.patch] {
-        let sync = Rc::clone(&sync);
-        entry.connect_changed(move |_| sync());
-    }
+    let patch_sync = Rc::clone(&sync);
+    form.patch.connect_changed(move |_| patch_sync());
+    let note_sync = Rc::clone(&sync);
+    form.note.buffer().connect_changed(move |_| note_sync());
     let switch_sync = Rc::clone(&sync);
     form.replace.connect_active_notify(move |_| switch_sync());
     let response_form = Rc::clone(&form);
@@ -261,7 +284,7 @@ pub fn edit_preset(
         }
     });
     dialog.present(Some(parent));
-    form.name.grab_focus();
+    form.patch.grab_focus();
 }
 
 pub fn patch_name_entry(current: &str, activates_default: bool) -> gtk::Entry {
@@ -351,10 +374,10 @@ pub fn confirm_delete(parent: &impl IsA<gtk::Widget>, name: &str, on_yes: impl F
     dialog.present(Some(parent));
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ToneTarget {
-    Preset,
-    Temp,
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ImportChoice {
+    Save { name: String, note: Option<String> },
+    Try,
 }
 
 pub fn show_error(parent: &impl IsA<gtk::Widget>, title: &str, body: &str) {
@@ -365,119 +388,148 @@ pub fn show_error(parent: &impl IsA<gtk::Widget>, title: &str, body: &str) {
     dialog.present(Some(parent));
 }
 
-pub fn choose_tone(
+struct ImportForm {
+    tones: ToneFile,
+    dropdown: gtk::DropDown,
+    patch: gtk::Entry,
+    hint: gtk::Label,
+    note: gtk::TextView,
+    report: gtk::Label,
+}
+
+impl ImportForm {
+    fn selected(&self) -> Option<&crate::files::Tone> {
+        usize::try_from(self.dropdown.selected())
+            .ok()
+            .and_then(|index| self.tones.tones.get(index))
+    }
+
+    fn load_selected(&self) {
+        let tone = self.selected();
+        let name = tone
+            .and_then(|tone| tone.loaded.as_ref().ok())
+            .map_or_else(String::new, |(image, _)| image.name().trim_end().to_owned());
+        self.patch.set_text(&name);
+        self.note
+            .buffer()
+            .set_text(tone.map_or("", |tone| tone.memo.as_str()));
+    }
+
+    fn refresh(&self, dialog: &adw::AlertDialog, can_try: bool) {
+        let (text, loaded) = match self.selected().map(|tone| &tone.loaded) {
+            Some(Ok((_, text))) => (text.clone(), true),
+            Some(Err(error)) => (
+                trf(
+                    "This patch cannot be imported: {error}",
+                    &[("error", error)],
+                ),
+                false,
+            ),
+            None => (String::new(), false),
+        };
+        self.report.set_text(&text);
+        self.report.set_visible(!text.is_empty());
+        let named = show_name_hint(&self.patch, &self.hint);
+        dialog.set_response_enabled("save", loaded && named);
+        dialog.set_response_enabled("try", loaded && can_try);
+    }
+
+    fn choice(&self, response: &str) -> Option<ImportChoice> {
+        match response {
+            "save" => {
+                let name = self.patch.text().trim_end().to_owned();
+                let text = text_of(&self.note);
+                (!name.trim().is_empty() && validate_patch_name(&name).is_ok()).then(|| {
+                    ImportChoice::Save {
+                        name,
+                        note: (!text.is_empty()).then_some(text),
+                    }
+                })
+            }
+            "try" => Some(ImportChoice::Try),
+            _ => None,
+        }
+    }
+}
+
+fn import_form(tones: ToneFile) -> ImportForm {
+    let labels: Vec<&str> = tones.tones.iter().map(|tone| tone.label.as_str()).collect();
+    let dropdown = gtk::DropDown::from_strings(&labels);
+    dropdown.update_property(&[gtk::accessible::Property::Label(&tr("Patch"))]);
+    dropdown.set_visible(tones.tones.len() > 1);
+    ImportForm {
+        tones,
+        dropdown,
+        patch: patch_name_entry("", true),
+        hint: gtk::Label::builder()
+            .xalign(0.0)
+            .wrap(true)
+            .css_classes(["caption", "dim-label"])
+            .build(),
+        note: note_view(""),
+        report: gtk::Label::builder()
+            .wrap(true)
+            .xalign(0.0)
+            .selectable(true)
+            .css_classes(["dim-label", "caption"])
+            .build(),
+    }
+}
+
+pub fn import_preset(
     parent: &impl IsA<gtk::Widget>,
     file: ToneFile,
-    can_send: bool,
-    on_choice: impl Fn(usize, ToneTarget) + 'static,
+    can_try: bool,
+    on_choice: impl Fn(usize, ImportChoice) + 'static,
 ) {
-    let count = file.tones.len().to_string();
     let dialog = adw::AlertDialog::new(
         Some(&tr("Import Preset")),
         Some(&trf(
-            "Liveset “{name}” holds {count} patch(es). Saving as a preset stays on this computer. Sending to temp replaces the current sound in the amp’s temporary patch after backing it up. Amp channels are not changed.",
-            &[("name", &file.name), ("count", &count)],
+            "From liveset “{name}”. Saving keeps the preset on this computer. Trying plays it on the amp after backing up the current sound. Amp channels are not changed.",
+            &[("name", &file.name)],
         )),
     );
+    dialog.set_prefer_wide_layout(true);
+    let form = Rc::new(import_form(file));
     let content = gtk::Box::new(gtk::Orientation::Vertical, 12);
-    let labels: Vec<&str> = file.tones.iter().map(|tone| tone.label.as_str()).collect();
-    let dropdown = gtk::DropDown::from_strings(&labels);
-    dropdown.update_property(&[gtk::accessible::Property::Label(&tr("Patch"))]);
-    dropdown.set_visible(file.tones.len() > 1);
-    let report = gtk::Label::builder()
-        .wrap(true)
-        .xalign(0.0)
-        .selectable(true)
-        .css_classes(["dim-label", "caption"])
-        .build();
-    content.append(&dropdown);
-    content.append(&report);
+    content.append(&form.dropdown);
+    content.append(&preset_form_content(
+        &form.patch,
+        &form.hint,
+        &form.note,
+        None,
+    ));
+    content.append(&form.report);
     dialog.set_extra_child(Some(&content));
     dialog.add_responses(&[
         ("cancel", &tr("Cancel")),
-        ("preset", &tr("Save as Local Preset")),
-        ("temp", &tr("Send to Temp")),
+        ("try", &tr("Try on Amp")),
+        ("save", &tr("Save")),
     ]);
-    dialog.set_response_appearance("preset", adw::ResponseAppearance::Suggested);
-    dialog.set_response_appearance("temp", adw::ResponseAppearance::Destructive);
-    dialog.set_default_response(Some("cancel"));
-    dialog.set_close_response("cancel");
-    let file = Rc::new(file);
-    let sync = {
-        let file = Rc::clone(&file);
-        let dialog = dialog.clone();
-        let report = report.clone();
-        move |selected: u32| {
-            let tone = usize::try_from(selected)
-                .ok()
-                .and_then(|index| file.tones.get(index));
-            let (text, valid) = match tone.map(|tone| &tone.loaded) {
-                Some(Ok((_, text))) => (text.clone(), true),
-                Some(Err(error)) => (
-                    trf(
-                        "This patch cannot be imported: {error}",
-                        &[("error", error)],
-                    ),
-                    false,
-                ),
-                None => (String::new(), false),
-            };
-            report.set_text(&text);
-            dialog.set_response_enabled("preset", valid);
-            dialog.set_response_enabled("temp", valid && can_send);
-        }
-    };
-    sync(dropdown.selected());
-    dropdown.connect_selected_notify(move |dropdown| sync(dropdown.selected()));
-    dialog.connect_response(None, move |_, response| {
-        let target = match response {
-            "preset" => ToneTarget::Preset,
-            "temp" => ToneTarget::Temp,
-            _ => return,
-        };
-        if let Ok(index) = usize::try_from(dropdown.selected()) {
-            on_choice(index, target);
-        }
-    });
-    dialog.present(Some(parent));
-}
-
-pub fn ask_tone_name(
-    parent: &impl IsA<gtk::Widget>,
-    suggestion: &str,
-    on_name: impl Fn(String) + 'static,
-) {
-    let dialog = adw::AlertDialog::new(
-        Some(&tr("Save as Local Preset")),
-        Some(&tr(
-            "The imported preset is stored on this computer. The amp is not changed.",
-        )),
-    );
-    let entry = gtk::Entry::builder()
-        .text(suggestion)
-        .activates_default(true)
-        .placeholder_text(tr("Preset Name"))
-        .build();
-    entry.update_property(&[gtk::accessible::Property::Label(&tr("Preset Name"))]);
-    dialog.set_extra_child(Some(&entry));
-    dialog.add_responses(&[("cancel", &tr("Cancel")), ("save", &tr("Save"))]);
     dialog.set_response_appearance("save", adw::ResponseAppearance::Suggested);
     dialog.set_default_response(Some("save"));
     dialog.set_close_response("cancel");
-    dialog.set_response_enabled("save", !suggestion.trim().is_empty());
-    let handler_entry = entry.clone();
+    form.load_selected();
+    form.refresh(&dialog, can_try);
+    let patch_form = Rc::clone(&form);
+    let patch_dialog = dialog.clone();
+    form.patch
+        .connect_changed(move |_| patch_form.refresh(&patch_dialog, can_try));
+    let pick_form = Rc::clone(&form);
+    let pick_dialog = dialog.clone();
+    form.dropdown.connect_selected_notify(move |_| {
+        pick_form.load_selected();
+        pick_form.refresh(&pick_dialog, can_try);
+    });
+    let response_form = Rc::clone(&form);
     dialog.connect_response(None, move |_, response| {
-        let name = handler_entry.text().trim().to_owned();
-        if response == "save" && !name.is_empty() {
-            on_name(name);
+        let index = usize::try_from(response_form.dropdown.selected()).ok();
+        if let (Some(index), Some(choice)) = (index, response_form.choice(response)) {
+            on_choice(index, choice);
         }
     });
-    let sync_dialog = dialog.clone();
-    entry.connect_changed(move |entry| {
-        sync_dialog.set_response_enabled("save", !entry.text().trim().is_empty());
-    });
     dialog.present(Some(parent));
-    entry.grab_focus();
+    form.patch.grab_focus();
 }
 
 pub fn choose_export(

@@ -8,12 +8,14 @@ use ampghost_store::{FullBackup, TSL_MAX_PATCHES};
 use anyhow::Result;
 use gtk::{gio, glib};
 
-use crate::dialogs::{self, ToneTarget};
+use crate::dialogs::{self, ImportChoice};
 use crate::files::{self, ToneFile};
 use crate::i18n::{tr, trf};
 use crate::jobs::{FollowUp, Job};
+use crate::report;
 
 use super::Ui;
+use super::sidebar::shown_name;
 
 pub(super) fn display_name(path: &Path) -> String {
     path.file_name().map_or_else(
@@ -194,32 +196,28 @@ impl Ui {
     }
 
     pub(super) fn prompt_tone(self: &Rc<Self>, file: ToneFile) {
-        let tones: Vec<Option<(PatchImage, String)>> = file
+        let images: Vec<Option<PatchImage>> = file
             .tones
             .iter()
-            .map(|tone| {
-                tone.loaded.as_ref().ok().map(|(image, _)| {
-                    let name = image.name().trim().to_owned();
-                    (image.clone(), name)
-                })
-            })
+            .map(|tone| tone.loaded.as_ref().ok().map(|(image, _)| image.clone()))
             .collect();
         let ui = Rc::clone(self);
-        dialogs::choose_tone(
+        dialogs::import_preset(
             &self.window,
             file,
             self.can_write(),
-            move |index, target| {
-                let Some(Some((image, name))) = tones.get(index).cloned() else {
+            move |index, choice| {
+                let Some(Some(image)) = images.get(index).cloned() else {
                     return;
                 };
-                match target {
-                    ToneTarget::Preset => ui.prompt_tone_name(image, &name),
-                    ToneTarget::Temp => {
+                match choice {
+                    ImportChoice::Save { name, note } => ui.save_imported(image, &name, note),
+                    ImportChoice::Try => {
                         if !ui.can_write() || ui.is_busy() {
                             ui.toast(&tr("The amp is busy, try again"));
                             return;
                         }
+                        let name = image.name().trim().to_owned();
                         let label = if name.is_empty() {
                             tr("Imported preset")
                         } else {
@@ -232,36 +230,38 @@ impl Ui {
         );
     }
 
-    pub(super) fn prompt_tone_name(self: &Rc<Self>, image: PatchImage, suggestion: &str) {
+    fn save_imported(self: &Rc<Self>, image: PatchImage, name: &str, note: Option<String>) {
+        let mut renamed = image;
+        if let Err(error) = renamed.set_name(name) {
+            self.toast(&report::chain(&error));
+            return;
+        }
+        let exists = self
+            .model
+            .borrow()
+            .presets
+            .iter()
+            .any(|entry| shown_name(entry).eq_ignore_ascii_case(name));
         let ui = Rc::clone(self);
-        dialogs::ask_tone_name(&self.window, suggestion, move |name| {
-            let exists = ui
-                .model
-                .borrow()
-                .presets
-                .iter()
-                .any(|entry| entry.name.eq_ignore_ascii_case(&name));
-            let save_ui = Rc::clone(&ui);
-            let save_name = name.clone();
-            let save_image = image.clone();
-            let save = move || {
-                if !save_ui.library_ready() {
-                    return;
-                }
-                save_ui.send(
-                    Command::SaveImportedPreset {
-                        name: save_name.clone(),
-                        image: save_image.clone(),
-                    },
-                    Job::SaveTone(save_name.clone()),
-                );
-            };
-            if exists {
-                dialogs::confirm_replace(&ui.window, &name, save);
-            } else {
-                save();
+        let save_name = name.to_owned();
+        let save = move || {
+            if !ui.library_ready() {
+                return;
             }
-        });
+            ui.send(
+                Command::SaveImportedPreset {
+                    name: save_name.clone(),
+                    image: renamed.clone(),
+                    note: note.clone(),
+                },
+                Job::SaveTone(save_name.clone()),
+            );
+        };
+        if exists {
+            dialogs::confirm_replace(&self.window, name, save);
+        } else {
+            save();
+        }
     }
 
     pub(super) fn prompt_export(self: &Rc<Self>) {

@@ -11,6 +11,7 @@ use crate::report;
 
 pub struct Tone {
     pub label: String,
+    pub memo: String,
     pub loaded: Result<(PatchImage, String), String>,
 }
 
@@ -73,7 +74,11 @@ pub fn load_tones(path: &Path, format: &'static PatchFormat) -> Result<ToneFile>
             } else {
                 format!("{number}. {name}")
             };
-            Tone { label, loaded }
+            Tone {
+                label,
+                memo: patch.memo.trim().to_owned(),
+                loaded,
+            }
         })
         .collect();
     Ok(ToneFile {
@@ -102,16 +107,12 @@ fn load_tone(
     };
     list(tr("Filled from defaults:"), &report.defaulted);
     list(tr("Padded from defaults:"), &report.padded);
-    list(tr("Ignored:"), &report.skipped);
     list(tr("Unknown, ignored:"), &report.unknown);
     if !normalised.is_empty() {
         lines.push(trf(
             "Fixed values set to the official value: {count}",
             &[("count", &normalised.len().to_string())],
         ));
-    }
-    if lines.is_empty() {
-        lines.push(tr("All blocks present."));
     }
     Ok((image, lines.join("\n")))
 }

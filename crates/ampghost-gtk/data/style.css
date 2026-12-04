@@ -255,25 +255,13 @@
   background-color: var(--error-color);
 }
 
-.navigation-sidebar.preset-list > row.preset-row {
-  margin-left: 0;
-  margin-right: 0;
-  padding: 0;
+.preset-library row {
+  margin-top: 3px;
+  margin-bottom: 3px;
 }
 
-.navigation-sidebar.preset-list > row.preset-row > box.header {
-  margin-left: 9px;
-  margin-right: 9px;
-}
-
-.preset-apply {
-  opacity: 0.45;
-  transition: opacity 150ms ease;
-}
-
-row.preset-row:hover .preset-apply,
-row.preset-row:focus-visible .preset-apply {
-  opacity: 1;
+.preset-library row > box {
+  padding-right: 4px;
 }
 
 .save-target-row .channel-button {

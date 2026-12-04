@@ -3,6 +3,7 @@ use std::rc::Rc;
 use adw::prelude::*;
 use ampghost_engine::{Command, PresetEntry};
 use ampghost_protocol::{Channel, PatchImage};
+use gtk::{gio, glib};
 
 use crate::dialogs;
 use crate::i18n::{tr, trf};
@@ -63,83 +64,106 @@ pub(super) fn build_sidebar_header() -> (adw::HeaderBar, gtk::ToggleButton) {
     let toggle = sidebar_toggle();
     toggle.set_tooltip_text(Some(&tr("Hide Presets")));
     header.pack_start(&toggle);
-    header.pack_start(
-        &gtk::Label::builder()
-            .label(tr("AmpGhost"))
-            .css_classes(["heading"])
-            .build(),
-    );
-    header.set_title_widget(Some(&adw::Bin::new()));
+    header.set_title_widget(Some(&adw::WindowTitle::new(&tr("Presets"), "")));
+    let add = gtk::Button::builder()
+        .icon_name("list-add-symbolic")
+        .tooltip_text(tr("Save Current Sound as Preset (Ctrl+S)"))
+        .action_name("win.save-preset")
+        .build();
+    header.pack_end(&add);
     (header, toggle)
 }
 
-pub(super) fn build_sidebar() -> (gtk::Box, gtk::SearchEntry, gtk::ListBox) {
-    let preset_search = gtk::SearchEntry::builder()
-        .placeholder_text(tr("Search Presets"))
-        .build();
-    let preset_list = gtk::ListBox::builder()
-        .css_classes(["navigation-sidebar", "preset-list"])
-        .selection_mode(gtk::SelectionMode::Single)
-        .build();
-    preset_list.set_placeholder(Some(
-        &gtk::Label::builder()
-            .label(tr("No presets yet"))
-            .css_classes(["dim-label"])
-            .margin_top(24)
-            .build(),
-    ));
-    let save_button = gtk::Button::builder()
-        .label(tr("Save"))
-        .tooltip_text(tr("Save Current Sound as Preset (Ctrl+S)"))
-        .action_name("win.save-preset")
-        .css_classes(["suggested-action"])
-        .hexpand(true)
-        .build();
-    let edit_button = gtk::Button::builder()
-        .label(tr("Edit…"))
-        .tooltip_text(tr("Edit the Selected Preset"))
-        .action_name("win.edit-preset")
-        .hexpand(true)
-        .build();
-    let delete_button = gtk::Button::builder()
-        .label(tr("Delete"))
-        .tooltip_text(tr("Delete the Selected Preset"))
-        .action_name("win.delete-preset")
-        .hexpand(true)
-        .build();
-    let preset_buttons = gtk::Box::builder()
-        .orientation(gtk::Orientation::Horizontal)
-        .homogeneous(true)
-        .css_classes(["linked"])
-        .build();
-    preset_buttons.append(&save_button);
-    preset_buttons.append(&edit_button);
-    preset_buttons.append(&delete_button);
-    let sidebar = gtk::Box::builder()
-        .orientation(gtk::Orientation::Vertical)
-        .spacing(8)
-        .margin_top(8)
-        .margin_bottom(12)
-        .margin_start(8)
-        .margin_end(8)
-        .build();
-    sidebar.append(&preset_search);
-    sidebar.append(
-        &gtk::ScrolledWindow::builder()
-            .vexpand(true)
-            .hscrollbar_policy(gtk::PolicyType::Never)
-            .child(&preset_list)
-            .build(),
-    );
-    sidebar.append(&preset_buttons);
+pub(super) fn shown_name(entry: &PresetEntry) -> String {
+    let patch = entry.patch_name.trim_end();
+    if patch.is_empty() {
+        tr("(no name)")
+    } else {
+        patch.to_owned()
+    }
+}
 
-    (sidebar, preset_search, preset_list)
+fn note(entry: &PresetEntry) -> Option<String> {
+    if let Some(note) = entry.note.as_deref() {
+        let note = note.trim();
+        return (!note.is_empty()).then(|| note.to_owned());
+    }
+    let name = entry.name.trim();
+    (!name.is_empty() && name != entry.patch_name.trim_end()).then(|| name.to_owned())
+}
+
+fn item_tooltip(entry: &PresetEntry) -> String {
+    let hint = glib::markup_escape_text(&tr("Click to apply to temp and verify"));
+    match note(entry) {
+        Some(text) => format!(
+            "{}\n\n<small>{hint}</small>",
+            glib::markup_escape_text(&text)
+        ),
+        None => hint.to_string(),
+    }
+}
+
+pub(super) struct Library {
+    pub(super) root: gtk::Box,
+    pub(super) search: gtk::SearchEntry,
+    pub(super) list: adw::Sidebar,
+    pub(super) empty: gtk::Label,
+    pub(super) filter: gtk::CustomFilter,
+    pub(super) menu: gio::Menu,
+}
+
+fn preset_menu() -> gio::Menu {
+    let menu = gio::Menu::new();
+    let change = gio::Menu::new();
+    change.append(Some(&tr("Edit…")), Some("win.edit-preset"));
+    menu.append_section(None, &change);
+    let remove = gio::Menu::new();
+    remove.append(Some(&tr("Delete")), Some("win.delete-preset"));
+    menu.append_section(None, &remove);
+    menu
+}
+
+pub(super) fn build_sidebar() -> Library {
+    let search = gtk::SearchEntry::builder()
+        .placeholder_text(tr("Search Presets"))
+        .margin_top(6)
+        .margin_bottom(6)
+        .margin_start(12)
+        .margin_end(12)
+        .build();
+    let empty = gtk::Label::builder()
+        .label(tr("No presets yet"))
+        .css_classes(["dim-label"])
+        .margin_top(24)
+        .build();
+    let filter = gtk::CustomFilter::new(|_| true);
+    let menu = preset_menu();
+    let list = adw::Sidebar::builder()
+        .vexpand(true)
+        .css_classes(["preset-library"])
+        .build();
+    list.set_placeholder(Some(&empty));
+    list.set_filter(Some(&filter));
+    list.set_menu_model(Some(&menu));
+    let root = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .build();
+    root.append(&search);
+    root.append(&list);
+    Library {
+        root,
+        search,
+        list,
+        empty,
+        filter,
+        menu,
+    }
 }
 
 impl Ui {
     pub(super) fn connect_sidebar(self: &Rc<Self>) {
         let filter_ui = Rc::downgrade(self);
-        self.preset_list.set_filter_func(move |row| {
+        self.preset_filter.set_filter_func(move |object| {
             let Some(ui) = filter_ui.upgrade() else {
                 return true;
             };
@@ -147,36 +171,54 @@ impl Ui {
             if query.is_empty() {
                 return true;
             }
-            let model = ui.model.borrow();
-            usize::try_from(row.index())
-                .ok()
-                .and_then(|index| model.presets.get(index))
+            object
+                .downcast_ref::<adw::SidebarItem>()
+                .and_then(|item| ui.preset_at(item.index()))
                 .is_some_and(|entry| {
-                    entry.name.to_lowercase().contains(&query)
-                        || entry.patch_name.to_lowercase().contains(&query)
+                    shown_name(&entry).to_lowercase().contains(&query)
+                        || note(&entry).is_some_and(|text| text.to_lowercase().contains(&query))
                 })
         });
-        let select_ui = Rc::downgrade(self);
-        self.preset_list.connect_row_selected(move |_, row| {
-            let Some(ui) = select_ui.upgrade() else {
+        let activate_ui = Rc::downgrade(self);
+        self.preset_list.connect_activated(move |list, index| {
+            list.set_selected(gtk::INVALID_LIST_POSITION);
+            if let Some(ui) = activate_ui.upgrade()
+                && let Some(entry) = ui.preset_at(index)
+            {
+                ui.apply_preset(entry);
+            }
+        });
+        let menu_ui = Rc::downgrade(self);
+        self.preset_list.connect_setup_menu(move |_, item| {
+            if let (Some(ui), Some(item)) = (menu_ui.upgrade(), item) {
+                let key = ui.preset_at(item.index()).map(|entry| entry.key);
+                ui.open_preset_menu(key);
+            }
+        });
+        let search_ui = Rc::downgrade(self);
+        self.preset_search.connect_search_changed(move |entry| {
+            let Some(ui) = search_ui.upgrade() else {
                 return;
             };
-            let key = {
-                let model = ui.model.borrow();
-                row.and_then(|row| usize::try_from(row.index()).ok())
-                    .and_then(|index| model.presets.get(index))
-                    .map(|entry| entry.key.clone())
-            };
-            if row.is_some() || ui.model.borrow().presets.is_empty() {
-                ui.model.borrow_mut().chosen_preset = key;
-            }
-            ui.refresh_sensitivity();
+            let text = entry.text().to_string();
+            ui.preset_empty.set_text(&if text.is_empty() {
+                tr("No presets yet")
+            } else {
+                tr("No matching presets")
+            });
+            *ui.search_text.borrow_mut() = text;
+            ui.preset_filter.changed(gtk::FilterChange::Different);
         });
-        let search_ui = Rc::clone(self);
-        self.preset_search.connect_search_changed(move |entry| {
-            *search_ui.search_text.borrow_mut() = entry.text().to_string();
-            search_ui.preset_list.invalidate_filter();
-        });
+    }
+
+    fn preset_at(&self, index: u32) -> Option<PresetEntry> {
+        let index = usize::try_from(index).ok()?;
+        self.model.borrow().presets.get(index).cloned()
+    }
+
+    fn open_preset_menu(&self, key: Option<String>) {
+        self.model.borrow_mut().menu_preset = key;
+        self.refresh_sensitivity();
     }
 
     pub(super) fn on_preset_edited(&self, previous: &str, key: String, replaced: bool) {
@@ -186,25 +228,25 @@ impl Ui {
                 let image = model.image.clone();
                 model.baseline = image;
             }
-            if model.chosen_preset.as_deref() == Some(previous) {
-                model.chosen_preset = Some(key);
+            if model.menu_preset.as_deref() == Some(previous) {
+                model.menu_preset = Some(key);
             }
         }
         self.toast(&tr("Preset saved"));
         self.send(Command::ListPresets, Job::ListPresets);
     }
 
-    pub(super) fn on_preset_deleted(&self, key: &str) {
+    pub(super) fn on_preset_deleted(self: &Rc<Self>, key: &str) {
         let name = {
             let mut model = self.model.borrow_mut();
-            if model.chosen_preset.as_deref() == Some(key) {
-                model.chosen_preset = None;
+            if model.menu_preset.as_deref() == Some(key) {
+                model.menu_preset = None;
             }
             let name = model
                 .presets
                 .iter()
                 .find(|entry| entry.key == key)
-                .map_or_else(|| key.to_owned(), |entry| entry.name.clone());
+                .map_or_else(|| key.to_owned(), shown_name);
             model.presets.retain(|entry| entry.key != key);
             name
         };
@@ -214,9 +256,9 @@ impl Ui {
         self.send(Command::ListPresets, Job::ListPresets);
     }
 
-    pub(super) fn chosen_entry(&self) -> Option<PresetEntry> {
+    pub(super) fn menu_entry(&self) -> Option<PresetEntry> {
         let model = self.model.borrow();
-        let key = model.chosen_preset.as_ref()?;
+        let key = model.menu_preset.as_ref()?;
         model
             .presets
             .iter()
@@ -228,45 +270,50 @@ impl Ui {
         if self.is_busy() {
             return;
         }
-        let Some(entry) = self.chosen_entry() else {
+        let Some(entry) = self.menu_entry() else {
             return;
         };
-        let taken = self
-            .model
-            .borrow()
-            .presets
-            .iter()
-            .filter(|other| other.key != entry.key)
-            .map(|other| other.name.clone())
-            .collect();
+        let current = note(&entry).unwrap_or_default();
+        let shown = shown_name(&entry);
         let ui = Rc::clone(self);
-        dialogs::edit_preset(&self.window, &entry, taken, self.can_write(), move |edit| {
-            if ui.is_busy() || !ui.library_ready() {
-                return;
-            }
-            if edit.replace_sound {
-                ui.flush_writes_now();
-            }
-            let name = edit.name.clone();
-            ui.send(Command::EditPreset(edit), Job::EditPreset(name));
-        });
+        dialogs::edit_preset(
+            &self.window,
+            &entry,
+            &current,
+            self.can_write(),
+            move |edit| {
+                if ui.is_busy() || !ui.library_ready() {
+                    return;
+                }
+                if edit.replace_sound {
+                    ui.flush_writes_now();
+                }
+                let name = edit
+                    .patch_name
+                    .clone()
+                    .filter(|patch| !patch.trim().is_empty())
+                    .unwrap_or_else(|| shown.clone());
+                ui.send(Command::EditPreset(edit), Job::EditPreset(name));
+            },
+        );
     }
 
     pub(super) fn prompt_delete_preset(self: &Rc<Self>) {
         if self.is_busy() {
             return;
         }
-        let Some(entry) = self.chosen_entry() else {
+        let Some(entry) = self.menu_entry() else {
             return;
         };
         let ui = Rc::clone(self);
-        let title = entry.name.clone();
+        let title = shown_name(&entry);
+        let name = title.clone();
         dialogs::confirm_delete(&self.window, &title, move || {
             ui.send(
                 Command::DeletePreset {
                     key: entry.key.clone(),
                 },
-                Job::DeletePreset(entry.name.clone()),
+                Job::DeletePreset(name.clone()),
             );
         });
     }
@@ -289,9 +336,10 @@ impl Ui {
         if !self.can_write() || self.is_busy() {
             return;
         }
+        let name = shown_name(&entry);
         self.backup_then(FollowUp::ApplyPreset {
             key: entry.key,
-            name: entry.name,
+            name,
         });
     }
 
@@ -306,13 +354,21 @@ impl Ui {
             .as_ref()
             .map_or_else(String::new, PatchImage::name);
         let ui = Rc::clone(self);
-        dialogs::ask_preset_name(&self.window, &suggestion, move |name| {
+        let title = tr("Save Current Sound as Preset");
+        let body = tr("The preset is stored on this computer. Amp channels are not changed.");
+        let draft = dialogs::NewPreset {
+            title: &title,
+            body: &body,
+            name: &suggestion,
+            note: "",
+        };
+        dialogs::ask_new_preset(&self.window, &draft, move |name, note| {
             let exists = ui
                 .model
                 .borrow()
                 .presets
                 .iter()
-                .any(|entry| entry.name.eq_ignore_ascii_case(&name));
+                .any(|entry| shown_name(entry).eq_ignore_ascii_case(&name));
             let save_ui = Rc::clone(&ui);
             let save_name = name.clone();
             let save = move || {
@@ -321,6 +377,8 @@ impl Ui {
                 save_ui.send(
                     Command::SavePreset {
                         name: save_name.clone(),
+                        patch_name: Some(save_name.clone()),
+                        note: note.clone(),
                     },
                     Job::SavePreset,
                 );
@@ -333,42 +391,67 @@ impl Ui {
         });
     }
 
-    pub(super) fn rebuild_presets(&self) {
-        self.preset_list.remove_all();
-        let model = self.model.borrow();
-        let mut chosen_row = None;
-        for entry in &model.presets {
-            let subtitle = if entry.patch_name.is_empty() || entry.patch_name == entry.name {
-                entry.model.clone()
-            } else {
-                entry.patch_name.clone()
-            };
-            let row = adw::ActionRow::builder()
-                .title(&entry.name)
-                .subtitle(subtitle)
-                .use_markup(false)
-                .activatable(true)
-                .action_name("win.apply-preset")
-                .action_target(&entry.key.to_variant())
-                .tooltip_text(tr("Apply to temp and verify"))
+    pub(super) fn rebuild_presets(self: &Rc<Self>) {
+        let entries = self.model.borrow().presets.clone();
+        let section = adw::SidebarSection::new();
+        for entry in entries {
+            let item = adw::SidebarItem::builder()
+                .title(shown_name(&entry))
+                .tooltip(item_tooltip(&entry))
+                .drag_motion_activate(false)
                 .build();
-            row.add_css_class("preset-row");
-            row.add_suffix(
-                &gtk::Image::builder()
-                    .icon_name("ampghost-upload-symbolic")
-                    .valign(gtk::Align::Center)
-                    .css_classes(["preset-apply"])
-                    .accessible_role(gtk::AccessibleRole::Presentation)
-                    .build(),
-            );
-            self.preset_list.append(&row);
-            if model.chosen_preset.as_ref() == Some(&entry.key) {
-                chosen_row = Some(row.clone());
+            if let Some(line) = note(&entry).as_deref().and_then(|text| text.lines().next()) {
+                item.set_subtitle(Some(line));
             }
+            item.set_suffix(Some(&self.preset_menu_button(&entry)));
+            section.append(item);
         }
-        drop(model);
-        if let Some(row) = chosen_row {
-            self.preset_list.select_row(Some(&row));
+        self.preset_list.remove_all();
+        self.preset_list.append(section);
+        self.preset_list.set_selected(gtk::INVALID_LIST_POSITION);
+        self.refresh_library_selection();
+    }
+
+    pub(super) fn refresh_library_selection(&self) {
+        if self.is_dirty() {
+            self.model.borrow_mut().applied_preset = None;
         }
+        let index = {
+            let model = self.model.borrow();
+            model
+                .applied_preset
+                .as_ref()
+                .and_then(|key| model.presets.iter().position(|entry| &entry.key == key))
+                .and_then(|index| u32::try_from(index).ok())
+                .unwrap_or(gtk::INVALID_LIST_POSITION)
+        };
+        if self.preset_list.selected() != index {
+            self.preset_list.set_selected(index);
+        }
+    }
+
+    fn preset_menu_button(self: &Rc<Self>, entry: &PresetEntry) -> gtk::MenuButton {
+        let button = gtk::MenuButton::builder()
+            .icon_name("view-more-symbolic")
+            .valign(gtk::Align::Center)
+            .css_classes(["flat"])
+            .tooltip_text(tr("Preset Actions"))
+            .build();
+        button.update_property(&[gtk::accessible::Property::Label(&trf(
+            "Actions for “{name}”",
+            &[("name", &shown_name(entry))],
+        ))]);
+        let weak = Rc::downgrade(self);
+        let key = entry.key.clone();
+        let menu = self.preset_menu.clone();
+        button.set_create_popup_func(move |button| {
+            if let Some(ui) = weak.upgrade() {
+                ui.open_preset_menu(Some(key.clone()));
+            }
+            if button.menu_model().is_none() {
+                button.set_menu_model(Some(&menu));
+            }
+        });
+        button
     }
 }
