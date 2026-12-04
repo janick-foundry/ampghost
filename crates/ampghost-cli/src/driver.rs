@@ -4,8 +4,8 @@ use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
 use ampghost_engine::{
-    Clock, Command, Engine, EngineHandle, Envelope, Event, FileStorage, ParamWrite, SystemClock,
-    apply_param_writes, default_data_dir, spawn,
+    Clock, Command, Engine, EngineHandle, Envelope, Event, FileStorage, ParamWrite, PresetEntry,
+    SystemClock, apply_param_writes, default_data_dir, spawn,
 };
 use ampghost_midi::MidirBackend;
 use ampghost_params::Param;
@@ -247,9 +247,7 @@ impl Driver {
                 }
             }
             Action::PresetList => match self.request(Command::ListPresets)? {
-                Event::Presets(entries) => entries
-                    .iter()
-                    .for_each(|entry| println!("{}\t{}", entry.key, entry.name)),
+                Event::Presets(entries) => entries.iter().for_each(print_preset),
                 other => bail!("unexpected engine event {other:?}"),
             },
             Action::PresetDerive { .. } => bail!("preset-derive runs without the amp"),
@@ -313,7 +311,7 @@ impl Driver {
                 if images.len() != 1 {
                     bail!("--to-temp writes one patch, pick it with --index");
                 }
-                let Some((_, image)) = images.pop() else {
+                let Some((_, image, _)) = images.pop() else {
                     bail!("no patch selected");
                 };
                 match self.request(Command::WriteTemp(image))? {
@@ -468,10 +466,20 @@ fn default_backup_key() -> String {
     format!("temp-{stamp}.syx")
 }
 
+fn print_preset(entry: &PresetEntry) {
+    let note = entry.note.as_deref().and_then(|text| text.lines().next());
+    println!(
+        "{}\t{}\t{}",
+        entry.key,
+        entry.patch_name.trim_end(),
+        note.unwrap_or_default()
+    );
+}
+
 fn save_preset(name: String) -> Command {
     Command::SavePreset {
+        patch_name: Some(name.clone()),
         name,
-        patch_name: None,
         note: None,
     }
 }

@@ -8,6 +8,7 @@ use gtk::{gio, glib};
 use crate::dialogs;
 use crate::i18n::{tr, trf};
 use crate::jobs::{FollowUp, Job};
+use crate::library::{first_line, shown_name};
 
 use super::Ui;
 
@@ -74,30 +75,12 @@ pub(super) fn build_sidebar_header() -> (adw::HeaderBar, gtk::ToggleButton) {
     (header, toggle)
 }
 
-pub(super) fn shown_name(entry: &PresetEntry) -> String {
-    let patch = entry.patch_name.trim_end();
-    if patch.is_empty() {
-        tr("(no name)")
-    } else {
-        patch.to_owned()
-    }
-}
-
-fn note(entry: &PresetEntry) -> Option<String> {
-    if let Some(note) = entry.note.as_deref() {
-        let note = note.trim();
-        return (!note.is_empty()).then(|| note.to_owned());
-    }
-    let name = entry.name.trim();
-    (!name.is_empty() && name != entry.patch_name.trim_end()).then(|| name.to_owned())
-}
-
 fn item_tooltip(entry: &PresetEntry) -> String {
     let hint = glib::markup_escape_text(&tr("Click to apply to temp and verify"));
-    match note(entry) {
+    match entry.note.as_deref() {
         Some(text) => format!(
             "{}\n\n<small>{hint}</small>",
-            glib::markup_escape_text(&text)
+            glib::markup_escape_text(text)
         ),
         None => hint.to_string(),
     }
@@ -176,7 +159,10 @@ impl Ui {
                 .and_then(|item| ui.preset_at(item.index()))
                 .is_some_and(|entry| {
                     shown_name(&entry).to_lowercase().contains(&query)
-                        || note(&entry).is_some_and(|text| text.to_lowercase().contains(&query))
+                        || entry
+                            .note
+                            .as_deref()
+                            .is_some_and(|text| text.to_lowercase().contains(&query))
                 })
         });
         let activate_ui = Rc::downgrade(self);
@@ -273,7 +259,7 @@ impl Ui {
         let Some(entry) = self.menu_entry() else {
             return;
         };
-        let current = note(&entry).unwrap_or_default();
+        let current = entry.note.clone().unwrap_or_default();
         let shown = shown_name(&entry);
         let ui = Rc::clone(self);
         dialogs::edit_preset(
@@ -400,7 +386,7 @@ impl Ui {
                 .tooltip(item_tooltip(&entry))
                 .drag_motion_activate(false)
                 .build();
-            if let Some(line) = note(&entry).as_deref().and_then(|text| text.lines().next()) {
+            if let Some(line) = first_line(entry.note.as_deref()) {
                 item.set_subtitle(Some(line));
             }
             item.set_suffix(Some(&self.preset_menu_button(&entry)));

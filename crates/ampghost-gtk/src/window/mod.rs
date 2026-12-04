@@ -433,12 +433,6 @@ impl Ui {
             } => self.on_preset_edited(&previous, key, replaced),
             Event::PresetDeleted { key } => self.on_preset_deleted(&key),
             Event::PresetApplied { key, name, outcome } => {
-                let patch = outcome.image.name();
-                let name = if patch.trim_end().is_empty() {
-                    name
-                } else {
-                    patch.trim_end().to_owned()
-                };
                 self.set_clean_image(outcome.image);
                 self.model.borrow_mut().applied_preset = Some(key);
                 let text = if outcome.attempts > 1 {

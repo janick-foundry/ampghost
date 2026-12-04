@@ -217,9 +217,9 @@ fn export_presets(
             patches.len(),
             preset.image.name()
         );
-        first.get_or_insert_with(|| preset.name.clone());
+        first.get_or_insert_with(|| preset.image.name().trim_end().to_owned());
         patches.push(LiveSetPatch {
-            memo: String::new(),
+            memo: preset.shown_note().unwrap_or_default(),
             blocks: image_to_blocks(&preset.image, FORMAT)?,
         });
     }
@@ -231,7 +231,10 @@ fn export_presets(
     save_tsl(liveset.unwrap_or(&fallback), &patches, out, replace)
 }
 
-pub fn load_tsl_images(file: &Path, index: Option<usize>) -> Result<Vec<(usize, PatchImage)>> {
+pub fn load_tsl_images(
+    file: &Path,
+    index: Option<usize>,
+) -> Result<Vec<(usize, PatchImage, String)>> {
     let text =
         std::fs::read_to_string(file).with_context(|| format!("reading {}", file.display()))?;
     let liveset = decode_tsl(&text).with_context(|| format!("loading {}", file.display()))?;
@@ -276,7 +279,7 @@ pub fn load_tsl_images(file: &Path, index: Option<usize>) -> Result<Vec<(usize, 
                 change.offset, change.from, change.to
             );
         }
-        images.push((position, image));
+        images.push((position, image, patch.memo.trim().to_owned()));
     }
     Ok(images)
 }
@@ -295,12 +298,12 @@ fn import_presets(
     }
     let existing = presets.list()?;
     let mut planned = Vec::new();
-    for (position, image) in images {
+    for (position, mut image, memo) in images {
         let name = name.map_or_else(
             || {
                 let patch = image.name();
                 if patch.trim().is_empty() {
-                    format!("Imported patch {position}")
+                    format!("Imported {}", position + 1)
                 } else {
                     patch
                 }
@@ -316,7 +319,11 @@ fn import_presets(
         if !replace && existing.contains(&key) {
             bail!("preset {key} already exists; pass --replace to overwrite it");
         }
-        let preset = Preset::new(name, TSL_DEVICE, SystemClock.timestamp(), image)?;
+        image
+            .set_name(&name)
+            .with_context(|| format!("{name:?} cannot be the patch name"))?;
+        let note = (!memo.is_empty()).then_some(memo);
+        let preset = Preset::new(name, TSL_DEVICE, SystemClock.timestamp(), image)?.with_note(note);
         planned.push((key, preset));
     }
     for (key, preset) in planned {

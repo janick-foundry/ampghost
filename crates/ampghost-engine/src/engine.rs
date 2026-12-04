@@ -473,12 +473,12 @@ impl Engine {
                 .and_then(|text| read_preset_summary(&text).ok());
             let entry = if let Some(summary) = summary {
                 PresetEntry {
+                    note: summary.shown_note(),
                     key,
                     name: summary.name,
                     model: summary.model,
                     created: summary.created,
                     patch_name: summary.patch_name,
-                    note: summary.note,
                 }
             } else {
                 tracing::warn!(%key, "unreadable preset file");
@@ -957,7 +957,7 @@ impl Engine {
                 .map_err(|_| EngineError::PresetEncoding)?;
             let preset = decode_preset(&text, format)?;
             patches.push(LiveSetPatch {
-                memo: String::new(),
+                memo: preset.shown_note().unwrap_or_default(),
                 blocks: image_to_blocks(&preset.image, format)?,
             });
         }
@@ -1032,9 +1032,14 @@ impl Engine {
             tracing::warn!(model = %preset.model, "preset was saved for a different model");
         }
         let outcome = session.write_verified(&preset.image, None, sink)?;
+        let patch_name = preset.image.name().trim_end().to_owned();
         Ok(Event::PresetApplied {
             key,
-            name: preset.name,
+            name: if patch_name.is_empty() {
+                preset.name
+            } else {
+                patch_name
+            },
             outcome,
         })
     }

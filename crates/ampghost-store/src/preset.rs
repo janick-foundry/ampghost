@@ -44,6 +44,25 @@ impl Preset {
     pub fn with_note(self, note: Option<String>) -> Self {
         Self { note, ..self }
     }
+
+    pub fn shown_note(&self) -> Option<String> {
+        shown_note(&self.name, &self.image.name(), self.note.as_deref())
+    }
+}
+
+impl PresetSummary {
+    pub fn shown_note(&self) -> Option<String> {
+        shown_note(&self.name, &self.patch_name, self.note.as_deref())
+    }
+}
+
+fn shown_note(name: &str, patch_name: &str, note: Option<&str>) -> Option<String> {
+    if let Some(note) = note {
+        let note = note.trim();
+        return (!note.is_empty()).then(|| note.to_owned());
+    }
+    let name = name.trim();
+    (!name.is_empty() && name != patch_name.trim_end()).then(|| name.to_owned())
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

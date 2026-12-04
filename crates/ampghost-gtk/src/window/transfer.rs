@@ -12,10 +12,10 @@ use crate::dialogs::{self, ImportChoice};
 use crate::files::{self, ToneFile};
 use crate::i18n::{tr, trf};
 use crate::jobs::{FollowUp, Job};
+use crate::library::shown_name;
 use crate::report;
 
 use super::Ui;
-use super::sidebar::shown_name;
 
 pub(super) fn display_name(path: &Path) -> String {
     path.file_name().map_or_else(

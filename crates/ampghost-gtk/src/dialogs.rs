@@ -8,6 +8,7 @@ use ampghost_protocol::{Channel, PATCH_NAME_LEN, is_patch_name_char, validate_pa
 
 use crate::files::ToneFile;
 use crate::i18n::{tr, trf};
+use crate::library::{first_line, shown_name};
 
 const LUCIDE_LICENSE: &str = include_str!("../data/icons/LICENSE-lucide");
 const ADWAITA_LICENSE: &str = include_str!("../data/icons/LICENSE-adwaita");
@@ -629,11 +630,13 @@ fn export_rows(presets: &[PresetEntry]) -> (gtk::ScrolledWindow, ExportChecks) {
             .valign(gtk::Align::Center)
             .build();
         let row = adw::ActionRow::builder()
-            .title(&entry.name)
-            .subtitle(&entry.patch_name)
+            .title(shown_name(entry))
             .use_markup(false)
             .activatable_widget(&check)
             .build();
+        if let Some(line) = first_line(entry.note.as_deref()) {
+            row.set_subtitle(line);
+        }
         row.add_prefix(&check);
         list.append(&row);
         checks.borrow_mut().push((entry.key.clone(), check));
