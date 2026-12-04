@@ -388,7 +388,8 @@ impl Ui {
                 .iter()
                 .find(|entry| same_name(entry, name))
                 .map(|entry| entry.key.clone());
-            (existing, numbered_name(name, &model.presets))
+            let taken: Vec<String> = model.presets.iter().map(shown_name).collect();
+            (existing, numbered_name(name, &taken))
         };
         let Some(existing) = existing else {
             save(name.to_owned(), None);
@@ -396,15 +397,19 @@ impl Ui {
         };
         let original = name.to_owned();
         let keep = numbered.clone();
-        dialogs::resolve_conflict(&self.window, name, numbered.as_deref(), move |choice| {
-            match choice {
-                Conflict::Replace => save(original.clone(), Some(existing.clone())),
-                Conflict::KeepBoth => {
-                    if let Some(numbered) = keep.clone() {
-                        save(numbered, None);
-                    }
+        let prompt = dialogs::ConflictPrompt {
+            name,
+            numbered: numbered.as_deref(),
+            progress: None,
+        };
+        dialogs::resolve_conflict(&self.window, &prompt, move |choice| match choice {
+            Conflict::Replace => save(original.clone(), Some(existing.clone())),
+            Conflict::KeepBoth => {
+                if let Some(numbered) = keep.clone() {
+                    save(numbered, None);
                 }
             }
+            Conflict::Skip | Conflict::Cancel => {}
         });
     }
 

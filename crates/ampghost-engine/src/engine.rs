@@ -17,8 +17,8 @@ use ampghost_store::{
 
 use crate::clock::Clock;
 use crate::command::{
-    ChainOutcome, Command, DetectReport, Event, ParamWrite, PendingStore, PresetEdit, PresetEntry,
-    Stage, StoreReport, StoredCheck, SwitchOutcome, WriteOutcome,
+    ChainOutcome, Command, DetectReport, Event, ImportedPreset, ParamWrite, PendingStore,
+    PresetEdit, PresetEntry, Stage, StoreReport, StoredCheck, SwitchOutcome, WriteOutcome,
 };
 use crate::error::EngineError;
 use crate::session::Session;
@@ -281,6 +281,7 @@ impl Engine {
                 note,
                 replace,
             } => self.save_imported_preset(name, image, note, replace),
+            Command::SaveImportedPresets(presets) => self.save_imported_presets(presets),
             Command::ExportLiveset { keys, name } => self.export_liveset(&keys, &name),
             Command::ApplyPreset { key } => self.apply_preset(key, sink),
             Command::EditPreset(edit) => self.edit_preset(edit),
@@ -977,6 +978,24 @@ impl Engine {
         let text = encode_preset(&preset, profile.format)?;
         self.presets.write(&key, text.as_bytes())?;
         Ok(Event::PresetSaved { key, name })
+    }
+
+    fn save_imported_presets(
+        &mut self,
+        presets: Vec<ImportedPreset>,
+    ) -> Result<Event, EngineError> {
+        let mut names = Vec::new();
+        for preset in presets {
+            self.save_imported_preset(
+                preset.name.clone(),
+                preset.image,
+                preset.note,
+                preset.replace,
+            )?;
+            names.push(preset.name);
+        }
+        tracing::info!(saved = names.len(), "imported presets saved");
+        Ok(Event::PresetsSaved { names })
     }
 
     fn export_liveset(&self, keys: &[String], name: &str) -> Result<Event, EngineError> {

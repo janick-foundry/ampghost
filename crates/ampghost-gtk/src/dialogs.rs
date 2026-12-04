@@ -367,15 +367,22 @@ pub fn show_name_hint(entry: &gtk::Entry, hint: &gtk::Label) -> bool {
 pub enum Conflict {
     Replace,
     KeepBoth,
+    Skip,
+    Cancel,
+}
+
+pub struct ConflictPrompt<'a> {
+    pub name: &'a str,
+    pub numbered: Option<&'a str>,
+    pub progress: Option<(usize, usize)>,
 }
 
 pub fn resolve_conflict(
     parent: &impl IsA<gtk::Widget>,
-    name: &str,
-    numbered: Option<&str>,
+    prompt: &ConflictPrompt<'_>,
     on_choice: impl Fn(Conflict) + 'static,
 ) {
-    let body = numbered.map_or_else(
+    let mut body = prompt.numbered.map_or_else(
         || tr("A preset with this name already exists."),
         |numbered| {
             trf(
@@ -384,24 +391,44 @@ pub fn resolve_conflict(
             )
         },
     );
+    if let Some((position, total)) = prompt.progress {
+        body = format!(
+            "{}\n\n{body}",
+            trf(
+                "Preset {position} of {total} from the liveset.",
+                &[
+                    ("position", &position.to_string()),
+                    ("total", &total.to_string()),
+                ],
+            )
+        );
+    }
     let dialog = adw::AlertDialog::new(
-        Some(&trf("Replace “{name}”?", &[("name", name)])),
+        Some(&trf("Replace “{name}”?", &[("name", prompt.name)])),
         Some(&body),
     );
-    dialog.add_responses(&[
-        ("cancel", &tr("Cancel")),
-        ("keep", &tr("Keep Both")),
-        ("replace", &tr("Replace")),
-    ]);
-    dialog.set_response_enabled("keep", numbered.is_some());
+    dialog.add_responses(&[("cancel", &tr("Cancel"))]);
+    if prompt.progress.is_some() {
+        dialog.add_responses(&[("skip", &tr("Skip"))]);
+    }
+    dialog.add_responses(&[("keep", &tr("Keep Both")), ("replace", &tr("Replace"))]);
+    dialog.set_response_enabled("keep", prompt.numbered.is_some());
     dialog.set_response_appearance("replace", adw::ResponseAppearance::Destructive);
-    dialog.set_default_response(Some(if numbered.is_some() { "keep" } else { "cancel" }));
+    let default = if prompt.numbered.is_some() {
+        "keep"
+    } else {
+        "cancel"
+    };
+    dialog.set_default_response(Some(default));
     dialog.set_close_response("cancel");
     dialog.set_prefer_wide_layout(true);
-    dialog.connect_response(None, move |_, response| match response {
-        "replace" => on_choice(Conflict::Replace),
-        "keep" => on_choice(Conflict::KeepBoth),
-        _ => {}
+    dialog.connect_response(None, move |_, response| {
+        on_choice(match response {
+            "replace" => Conflict::Replace,
+            "keep" => Conflict::KeepBoth,
+            "skip" => Conflict::Skip,
+            _ => Conflict::Cancel,
+        });
     });
     dialog.present(Some(parent));
 }
@@ -428,7 +455,14 @@ pub fn confirm_delete(parent: &impl IsA<gtk::Widget>, name: &str, on_yes: impl F
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ImportChoice {
     Save { name: String, note: Option<String> },
-    Try,
+    SaveAll,
+}
+
+pub struct ImportActions {
+    pub can_try: bool,
+    pub on_try: Box<dyn Fn(usize)>,
+    pub on_choice: Box<dyn Fn(usize, ImportChoice)>,
+    pub on_cancel: Box<dyn Fn()>,
 }
 
 pub fn show_error(parent: &impl IsA<gtk::Widget>, title: &str, body: &str) {
@@ -466,7 +500,7 @@ impl ImportForm {
             .set_text(tone.map_or("", |tone| tone.memo.as_str()));
     }
 
-    fn refresh(&self, dialog: &adw::AlertDialog, can_try: bool) {
+    fn refresh(&self, dialog: &adw::AlertDialog, try_button: &gtk::Button, can_try: bool) {
         let (text, loaded) = match self.selected().map(|tone| &tone.loaded) {
             Some(Ok((_, text))) => (text.clone(), true),
             Some(Err(error)) => (
@@ -482,7 +516,7 @@ impl ImportForm {
         self.report.set_visible(!text.is_empty());
         let named = show_name_hint(&self.patch, &self.hint);
         dialog.set_response_enabled("save", loaded && named);
-        dialog.set_response_enabled("try", loaded && can_try);
+        try_button.set_sensitive(loaded && can_try);
     }
 
     fn choice(&self, response: &str) -> Option<ImportChoice> {
@@ -497,7 +531,7 @@ impl ImportForm {
                     }
                 })
             }
-            "try" => Some(ImportChoice::Try),
+            "all" => Some(ImportChoice::SaveAll),
             _ => None,
         }
     }
@@ -527,23 +561,27 @@ fn import_form(tones: ToneFile) -> ImportForm {
     }
 }
 
-pub fn import_preset(
-    parent: &impl IsA<gtk::Widget>,
-    file: ToneFile,
-    can_try: bool,
-    on_choice: impl Fn(usize, ImportChoice) + 'static,
-) {
+pub fn import_preset(parent: &impl IsA<gtk::Widget>, file: ToneFile, actions: ImportActions) {
     let dialog = adw::AlertDialog::new(
         Some(&tr("Import Preset")),
         Some(&trf(
-            "From liveset “{name}”. Saving keeps the preset on this computer. Trying plays it on the amp after backing up the current sound. Amp channels are not changed.",
+            "From liveset “{name}”. Saving keeps the preset on this computer. Trying plays it on the amp after backing up the current sound, Cancel puts that sound back. Amp channels are not changed.",
             &[("name", &file.name)],
         )),
     );
     dialog.set_prefer_wide_layout(true);
+    let count = file.tones.len();
     let form = Rc::new(import_form(file));
+    let try_button = gtk::Button::builder()
+        .label(tr("Try on Amp"))
+        .halign(gtk::Align::Start)
+        .build();
+    let pick = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+    form.dropdown.set_hexpand(true);
+    pick.append(&form.dropdown);
+    pick.append(&try_button);
     let content = gtk::Box::new(gtk::Orientation::Vertical, 12);
-    content.append(&form.dropdown);
+    content.append(&pick);
     content.append(&preset_form_content(
         &form.patch,
         &form.hint,
@@ -552,28 +590,50 @@ pub fn import_preset(
     ));
     content.append(&form.report);
     dialog.set_extra_child(Some(&content));
-    dialog.add_responses(&[
-        ("cancel", &tr("Cancel")),
-        ("try", &tr("Try on Amp")),
-        ("save", &tr("Save")),
-    ]);
+    dialog.add_responses(&[("cancel", &tr("Cancel"))]);
+    if count > 1 {
+        dialog.add_responses(&[(
+            "all",
+            &trf("Save All ({count})", &[("count", &count.to_string())]),
+        )]);
+    }
+    dialog.add_responses(&[("save", &tr("Save"))]);
     dialog.set_response_appearance("save", adw::ResponseAppearance::Suggested);
     dialog.set_default_response(Some("save"));
     dialog.set_close_response("cancel");
+    let can_try = actions.can_try;
     form.load_selected();
-    form.refresh(&dialog, can_try);
+    form.refresh(&dialog, &try_button, can_try);
     let patch_form = Rc::clone(&form);
     let patch_dialog = dialog.clone();
+    let patch_try = try_button.clone();
     form.patch
-        .connect_changed(move |_| patch_form.refresh(&patch_dialog, can_try));
+        .connect_changed(move |_| patch_form.refresh(&patch_dialog, &patch_try, can_try));
     let pick_form = Rc::clone(&form);
     let pick_dialog = dialog.clone();
+    let pick_try = try_button.clone();
     form.dropdown.connect_selected_notify(move |_| {
         pick_form.load_selected();
-        pick_form.refresh(&pick_dialog, can_try);
+        pick_form.refresh(&pick_dialog, &pick_try, can_try);
+    });
+    let ImportActions {
+        on_try,
+        on_choice,
+        on_cancel,
+        ..
+    } = actions;
+    let try_form = Rc::clone(&form);
+    try_button.connect_clicked(move |_| {
+        if let Ok(index) = usize::try_from(try_form.dropdown.selected()) {
+            on_try(index);
+        }
     });
     let response_form = Rc::clone(&form);
     dialog.connect_response(None, move |_, response| {
+        if response == "cancel" {
+            on_cancel();
+            return;
+        }
         let index = usize::try_from(response_form.dropdown.selected()).ok();
         if let (Some(index), Some(choice)) = (index, response_form.choice(response)) {
             on_choice(index, choice);

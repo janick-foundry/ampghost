@@ -1,20 +1,58 @@
+use std::cell::RefCell;
+use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use adw::prelude::*;
-use ampghost_engine::Command;
+use ampghost_engine::{Command, ImportedPreset};
 use ampghost_protocol::PatchImage;
 use ampghost_store::{FullBackup, TSL_MAX_PATCHES};
 use anyhow::Result;
 use gtk::{gio, glib};
 
-use crate::dialogs::{self, ImportChoice};
+use crate::dialogs::{self, Conflict, ImportChoice};
 use crate::files::{self, ToneFile};
 use crate::i18n::{tr, trf};
 use crate::jobs::{FollowUp, Job};
+use crate::library::{numbered_name, shown_name};
 use crate::report;
 
 use super::Ui;
+
+struct BatchItem {
+    position: usize,
+    image: PatchImage,
+    name: String,
+    note: Option<String>,
+}
+
+#[derive(Default)]
+struct Batch {
+    pending: VecDeque<BatchItem>,
+    planned: Vec<ImportedPreset>,
+    taken: Vec<(String, Option<String>)>,
+    total: usize,
+    skipped: usize,
+    failed: usize,
+}
+
+impl Batch {
+    fn plan(&mut self, item: BatchItem, replace: Option<String>) {
+        let mut image = item.image;
+        if let Err(error) = image.set_name(&item.name) {
+            tracing::warn!(name = %item.name, %error, "imported patch name rejected");
+            self.failed += 1;
+            return;
+        }
+        self.taken.push((item.name.clone(), None));
+        self.planned.push(ImportedPreset {
+            name: item.name,
+            image,
+            note: item.note,
+            replace,
+        });
+    }
+}
 
 pub(super) fn display_name(path: &Path) -> String {
     path.file_name().map_or_else(
@@ -30,7 +68,7 @@ impl Ui {
             .map_or_else(|_| "now".to_owned(), |text| text.to_string())
     }
 
-    pub(super) fn backup_then(&self, follow_up: FollowUp) {
+    pub(super) fn backup_then(&self, follow_up: FollowUp) -> String {
         self.flush_writes_now();
         let reason = match follow_up {
             FollowUp::ApplyPreset { .. } => "preset",
@@ -38,7 +76,11 @@ impl Ui {
             FollowUp::SendTone { .. } => "import",
         };
         let key = format!("auto-before-{reason}-{}.syx", Self::timestamp());
-        self.send(Command::BackupTemp { key }, Job::Backup(follow_up));
+        self.send(
+            Command::BackupTemp { key: key.clone() },
+            Job::Backup(follow_up),
+        );
+        key
     }
 
     pub(super) fn run_follow_up(&self, follow_up: FollowUp) {
@@ -195,36 +237,169 @@ impl Ui {
     }
 
     pub(super) fn prompt_tone(self: &Rc<Self>, file: ToneFile) {
-        let images: Vec<Option<PatchImage>> = file
-            .tones
+        let tones: Rc<Vec<Option<(PatchImage, String)>>> = Rc::new(
+            file.tones
+                .iter()
+                .map(|tone| {
+                    tone.loaded
+                        .as_ref()
+                        .ok()
+                        .map(|(image, _)| (image.clone(), tone.memo.clone()))
+                })
+                .collect(),
+        );
+        let tried: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
+        let try_ui = Rc::clone(self);
+        let try_tones = Rc::clone(&tones);
+        let try_state = Rc::clone(&tried);
+        let choice_ui = Rc::clone(self);
+        let cancel_ui = Rc::clone(self);
+        let actions = dialogs::ImportActions {
+            can_try: self.can_write(),
+            on_try: Box::new(move |index| {
+                if let Some(Some((image, _))) = try_tones.get(index) {
+                    try_ui.try_tone(image.clone(), &try_state);
+                }
+            }),
+            on_choice: Box::new(move |index, choice| match choice {
+                ImportChoice::Save { name, note } => {
+                    if let Some(Some((image, _))) = tones.get(index) {
+                        choice_ui.save_imported(image.clone(), &name, note);
+                    }
+                }
+                ImportChoice::SaveAll => choice_ui.save_all(&tones),
+            }),
+            on_cancel: Box::new(move || {
+                let key = tried.borrow_mut().take();
+                if let Some(key) = key {
+                    cancel_ui.send(Command::RestoreBackup { key }, Job::RestoreTone);
+                }
+            }),
+        };
+        dialogs::import_preset(&self.window, file, actions);
+    }
+
+    fn try_tone(&self, image: PatchImage, tried: &RefCell<Option<String>>) {
+        if !self.can_write() || self.is_busy() {
+            self.toast(&tr("The amp is busy, try again"));
+            return;
+        }
+        let name = image.name().trim().to_owned();
+        let label = if name.is_empty() {
+            tr("Imported preset")
+        } else {
+            name
+        };
+        if tried.borrow().is_some() {
+            self.send(Command::WriteTemp(image), Job::SendTone(label));
+        } else {
+            let key = self.backup_then(FollowUp::SendTone { image, name: label });
+            *tried.borrow_mut() = Some(key);
+        }
+    }
+
+    fn save_all(self: &Rc<Self>, tones: &[Option<(PatchImage, String)>]) {
+        let taken = self
+            .model
+            .borrow()
+            .presets
             .iter()
-            .map(|tone| tone.loaded.as_ref().ok().map(|(image, _)| image.clone()))
+            .map(|entry| (shown_name(entry), Some(entry.key.clone())))
             .collect();
-        let ui = Rc::clone(self);
-        dialogs::import_preset(
-            &self.window,
-            file,
-            self.can_write(),
-            move |index, choice| {
-                let Some(Some(image)) = images.get(index).cloned() else {
+        let mut batch = Batch {
+            total: tones.len(),
+            taken,
+            ..Batch::default()
+        };
+        for (position, tone) in tones.iter().enumerate() {
+            let Some((image, memo)) = tone else {
+                batch.failed += 1;
+                continue;
+            };
+            let name = image.name().trim_end().to_owned();
+            let name = if name.trim().is_empty() {
+                format!("Imported {}", position + 1)
+            } else {
+                name
+            };
+            batch.pending.push_back(BatchItem {
+                position,
+                image: image.clone(),
+                name,
+                note: (!memo.is_empty()).then(|| memo.clone()),
+            });
+        }
+        self.continue_batch(batch);
+    }
+
+    fn continue_batch(self: &Rc<Self>, mut batch: Batch) {
+        while let Some(item) = batch.pending.pop_front() {
+            let clash = batch
+                .taken
+                .iter()
+                .position(|(name, _)| name.eq_ignore_ascii_case(&item.name));
+            let Some(clash) = clash else {
+                batch.plan(item, None);
+                continue;
+            };
+            let names: Vec<String> = batch.taken.iter().map(|(name, _)| name.clone()).collect();
+            let numbered = numbered_name(&item.name, &names);
+            let title = item.name.clone();
+            let offered = numbered.clone();
+            let prompt = dialogs::ConflictPrompt {
+                name: &title,
+                numbered: offered.as_deref(),
+                progress: Some((item.position + 1, batch.total)),
+            };
+            let ui = Rc::clone(self);
+            let state = RefCell::new(Some((batch, item)));
+            dialogs::resolve_conflict(&self.window, &prompt, move |choice| {
+                let Some((mut batch, mut item)) = state.borrow_mut().take() else {
                     return;
                 };
                 match choice {
-                    ImportChoice::Save { name, note } => ui.save_imported(image, &name, note),
-                    ImportChoice::Try => {
-                        if !ui.can_write() || ui.is_busy() {
-                            ui.toast(&tr("The amp is busy, try again"));
-                            return;
+                    Conflict::Replace => {
+                        let (_, existing) = batch.taken.remove(clash);
+                        if existing.is_none() {
+                            batch
+                                .planned
+                                .retain(|planned| !planned.name.eq_ignore_ascii_case(&item.name));
                         }
-                        let name = image.name().trim().to_owned();
-                        let label = if name.is_empty() {
-                            tr("Imported preset")
-                        } else {
-                            name
-                        };
-                        ui.backup_then(FollowUp::SendTone { image, name: label });
+                        batch.plan(item, existing);
+                    }
+                    Conflict::KeepBoth => match numbered.clone() {
+                        Some(numbered) => {
+                            item.name = numbered;
+                            batch.plan(item, None);
+                        }
+                        None => batch.skipped += 1,
+                    },
+                    Conflict::Skip => batch.skipped += 1,
+                    Conflict::Cancel => {
+                        ui.toast(&tr("Import cancelled, nothing was saved"));
+                        return;
                     }
                 }
+                ui.continue_batch(batch);
+            });
+            return;
+        }
+        self.finish_batch(batch);
+    }
+
+    fn finish_batch(&self, batch: Batch) {
+        if batch.planned.is_empty() {
+            self.toast(&tr("Nothing was saved"));
+            return;
+        }
+        if !self.library_ready() {
+            return;
+        }
+        self.send(
+            Command::SaveImportedPresets(batch.planned),
+            Job::SaveTones {
+                skipped: batch.skipped,
+                failed: batch.failed,
             },
         );
     }

@@ -28,7 +28,9 @@ pub enum Job {
     ListPresets,
     BackupAmp(PathBuf),
     SaveTone(String),
+    SaveTones { skipped: usize, failed: usize },
     SendTone(String),
+    RestoreTone,
     ExportPresets(PathBuf),
     ReadStoredName(Channel),
     BackupChannel { channel: Channel, name: String },
@@ -60,6 +62,8 @@ impl Job {
             Self::PutBack => tr("Putting your edits back…"),
             Self::BackupAmp(_) => tr("Backing up amp…"),
             Self::SaveTone(name) => trf("Saving “{name}”…", &[("name", name)]),
+            Self::SaveTones { .. } => tr("Saving presets…"),
+            Self::RestoreTone => tr("Putting back the previous sound…"),
             Self::SendTone(name) => trf("Sending “{name}” to temp…", &[("name", name)]),
             Self::ExportPresets(_) => tr("Exporting presets…"),
             Self::ReadStoredName(channel) => {

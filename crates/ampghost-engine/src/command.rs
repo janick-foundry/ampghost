@@ -83,6 +83,7 @@ pub enum Command {
         note: Option<String>,
         replace: Option<String>,
     },
+    SaveImportedPresets(Vec<ImportedPreset>),
     ExportLiveset {
         keys: Vec<String>,
         name: String,
@@ -185,6 +186,14 @@ impl StoreReport {
     pub fn is_verified(&self) -> bool {
         self.check == StoredCheck::Saved
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImportedPreset {
+    pub name: String,
+    pub image: PatchImage,
+    pub note: Option<String>,
+    pub replace: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -303,6 +312,9 @@ pub enum Event {
     PresetSaved {
         key: String,
         name: String,
+    },
+    PresetsSaved {
+        names: Vec<String>,
     },
     PresetEdited {
         previous: String,

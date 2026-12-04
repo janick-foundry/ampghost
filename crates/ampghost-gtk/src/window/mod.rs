@@ -423,7 +423,11 @@ impl Ui {
             Event::Restored { key, outcome } => {
                 self.set_clean_image(outcome.image);
                 tracing::info!(%key, "restored to temp");
+                if job == Some(Job::RestoreTone) {
+                    self.toast(&tr("Put back the sound from before the import"));
+                }
             }
+            Event::PresetsSaved { names } => self.on_batch_saved(job.as_ref(), names.len()),
             Event::PresetSaved { name, .. } => self.on_saved(job.as_ref(), &name),
             Event::PresetEdited {
                 previous,
@@ -513,6 +517,28 @@ impl Ui {
         }
     }
 
+    fn on_batch_saved(&self, job: Option<&Job>, saved: usize) {
+        let (skipped, failed) = match job {
+            Some(Job::SaveTones { skipped, failed }) => (*skipped, *failed),
+            _ => (0, 0),
+        };
+        let mut text = trf("Saved {count} presets", &[("count", &saved.to_string())]);
+        if skipped > 0 {
+            text.push_str(&trf(
+                ", skipped {count}",
+                &[("count", &skipped.to_string())],
+            ));
+        }
+        if failed > 0 {
+            text.push_str(&trf(
+                ", {count} could not be imported",
+                &[("count", &failed.to_string())],
+            ));
+        }
+        self.toast(&text);
+        self.send(Command::ListPresets, Job::ListPresets);
+    }
+
     fn on_liveset(self: &Rc<Self>, job: Option<&Job>, text: String, patches: usize) {
         if let Some(Job::ExportPresets(path)) = job {
             self.write_liveset(path.clone(), text, patches);
@@ -553,6 +579,22 @@ impl Ui {
         if supported {
             self.send(Command::ReadTemp, Job::ReadTemp);
             self.check_interrupted_save();
+        }
+    }
+
+    fn on_import_failed(&self, job: &Job, error: &EngineError) {
+        if *job == Job::RestoreTone {
+            self.toast(&trf(
+                "Could not put back the previous sound: {error}",
+                &[("error", &report::chain(error))],
+            ));
+            self.send(Command::ReadTemp, Job::ReadTemp);
+        } else {
+            self.toast(&trf(
+                "Could not save all presets: {error}",
+                &[("error", &report::chain(error))],
+            ));
+            self.send(Command::ListPresets, Job::ListPresets);
         }
     }
 
@@ -637,6 +679,9 @@ impl Ui {
                     &[("error", &report::chain(error))],
                 ));
                 self.send(Command::ReadTemp, Job::ReadTemp);
+            }
+            (Some(job @ (Job::RestoreTone | Job::SaveTones { .. })), _) => {
+                self.on_import_failed(&job, error);
             }
             (Some(Job::SavePreset), _) => {
                 self.model.borrow_mut().pending_switch = None;
