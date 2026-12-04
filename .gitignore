@@ -4,3 +4,4 @@
 /flatpak_app
 /repo
 /.ci
+/.claude/settings.local.json
