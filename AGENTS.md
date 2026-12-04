@@ -5,7 +5,7 @@ AmpGhost is a GTK 4 / libadwaita editor for BOSS Katana MK II guitar amps. It ta
 ## Commands
 
 - `./check.sh` decides whether a change is done. Run it before you say you are finished. It runs `cargo fmt --check`, clippy with `-D warnings` (default features, then `--features dev`), the build, `cargo deny check`, the tests and the project checks listed under Hard rules. It needs `rg`, `cargo-deny` and `python3`.
-- `cargo run -p ampghost-gtk --features dev` starts the GUI. The `dev` feature switches the app id and the data directory to `io.github.janick_foundry.AmpGhost.Devel`, so a development build keeps its presets and backups apart from a release build.
+- `./run-dev.sh` starts the GUI as a development build and copies everything it prints to `target/ampghost-dev.log`; read that file after the owner has tried something in the window. The `dev` feature it turns on switches the app id and the data directory to `io.github.janick_foundry.AmpGhost.Devel`, so a development build keeps its presets and backups apart from a release build.
 - `cargo run -p ampghost-cli -- --help` lists the diagnostic commands (`detect`, `read-temp`, `param-list`, `tsl-import --dry-run` and others). `--data-dir <DIR>` points it at a scratch data directory.
 - One test: `cargo test -p ampghost-protocol --test sysex <name>` or `cargo test -p ampghost-store --test formats <name>`.
 - After any change to `Cargo.lock`, run `build-aux/flatpak/update-cargo-sources.sh`. The last step of `check.sh` compares the two.
