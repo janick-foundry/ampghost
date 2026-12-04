@@ -12,7 +12,6 @@ use crate::dialogs::{self, ImportChoice};
 use crate::files::{self, ToneFile};
 use crate::i18n::{tr, trf};
 use crate::jobs::{FollowUp, Job};
-use crate::library::shown_name;
 use crate::report;
 
 use super::Ui;
@@ -231,37 +230,26 @@ impl Ui {
     }
 
     fn save_imported(self: &Rc<Self>, image: PatchImage, name: &str, note: Option<String>) {
-        let mut renamed = image;
-        if let Err(error) = renamed.set_name(name) {
-            self.toast(&report::chain(&error));
-            return;
-        }
-        let exists = self
-            .model
-            .borrow()
-            .presets
-            .iter()
-            .any(|entry| shown_name(entry).eq_ignore_ascii_case(name));
         let ui = Rc::clone(self);
-        let save_name = name.to_owned();
-        let save = move || {
+        self.place_preset(name, move |name, replace| {
             if !ui.library_ready() {
+                return;
+            }
+            let mut renamed = image.clone();
+            if let Err(error) = renamed.set_name(&name) {
+                ui.toast(&report::chain(&error));
                 return;
             }
             ui.send(
                 Command::SaveImportedPreset {
-                    name: save_name.clone(),
-                    image: renamed.clone(),
+                    name: name.clone(),
+                    image: renamed,
                     note: note.clone(),
+                    replace,
                 },
-                Job::SaveTone(save_name.clone()),
+                Job::SaveTone(name),
             );
-        };
-        if exists {
-            dialogs::confirm_replace(&self.window, name, save);
-        } else {
-            save();
-        }
+        });
     }
 
     pub(super) fn prompt_export(self: &Rc<Self>) {

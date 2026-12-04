@@ -481,5 +481,6 @@ fn save_preset(name: String) -> Command {
         patch_name: Some(name.clone()),
         name,
         note: None,
+        replace: None,
     }
 }

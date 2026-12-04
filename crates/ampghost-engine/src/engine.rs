@@ -273,10 +273,14 @@ impl Engine {
                 name,
                 patch_name,
                 note,
-            } => self.save_preset(name, patch_name.as_deref(), note),
-            Command::SaveImportedPreset { name, image, note } => {
-                self.save_imported_preset(name, image, note)
-            }
+                replace,
+            } => self.save_preset(name, patch_name.as_deref(), note, replace),
+            Command::SaveImportedPreset {
+                name,
+                image,
+                note,
+                replace,
+            } => self.save_imported_preset(name, image, note, replace),
             Command::ExportLiveset { keys, name } => self.export_liveset(&keys, &name),
             Command::ApplyPreset { key } => self.apply_preset(key, sink),
             Command::EditPreset(edit) => self.edit_preset(edit),
@@ -910,8 +914,9 @@ impl Engine {
         name: String,
         patch_name: Option<&str>,
         note: Option<String>,
+        replace: Option<String>,
     ) -> Result<Event, EngineError> {
-        let key = preset_key(&name)?;
+        let (key, note) = self.preset_target(&name, note, replace)?;
         let timestamp = self.clock.timestamp();
         let session = self.session()?;
         let profile = session.profile()?;
@@ -926,13 +931,45 @@ impl Engine {
         Ok(Event::PresetSaved { key, name })
     }
 
+    fn preset_target(
+        &self,
+        name: &str,
+        note: Option<String>,
+        replace: Option<String>,
+    ) -> Result<(String, Option<String>), EngineError> {
+        if let Some(key) = replace {
+            validate_key(&key)?;
+            let kept = self
+                .presets
+                .read(&key)
+                .ok()
+                .and_then(|bytes| String::from_utf8(bytes).ok())
+                .and_then(|text| read_preset_summary(&text).ok())
+                .and_then(|summary| summary.shown_note());
+            return Ok((key, note.or(kept)));
+        }
+        let base = preset_key(name)?;
+        let taken = self.presets.list()?;
+        if !taken.contains(&base) {
+            return Ok((base, note));
+        }
+        let stem = base.trim_end_matches(".json");
+        let key = (2..=FREE_KEY_ATTEMPTS)
+            .map(|number| format!("{stem}-{number}.json"))
+            .find(|candidate| !taken.contains(candidate))
+            .ok_or_else(|| StoreError::AlreadyExists(base.clone()))?;
+        validate_key(&key)?;
+        Ok((key, note))
+    }
+
     fn save_imported_preset(
         &mut self,
         name: String,
         mut image: PatchImage,
         note: Option<String>,
+        replace: Option<String>,
     ) -> Result<Event, EngineError> {
-        let key = preset_key(&name)?;
+        let (key, note) = self.preset_target(&name, note, replace)?;
         let profile = self.connected_profile()?;
         ampghost_params::conform_to_official(&mut image)?;
         let preset =
@@ -1098,6 +1135,8 @@ fn link_variant_types(
 fn channel_backup_prefix(channel: Channel) -> String {
     format!("channel-{}-before-save-", channel.label())
 }
+
+const FREE_KEY_ATTEMPTS: u32 = 999;
 
 fn keep_status(
     profile: &DeviceProfile,

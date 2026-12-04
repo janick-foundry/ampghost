@@ -75,11 +75,13 @@ pub enum Command {
         name: String,
         patch_name: Option<String>,
         note: Option<String>,
+        replace: Option<String>,
     },
     SaveImportedPreset {
         name: String,
         image: PatchImage,
         note: Option<String>,
+        replace: Option<String>,
     },
     ExportLiveset {
         keys: Vec<String>,

@@ -6,9 +6,10 @@ use ampghost_protocol::{Channel, PatchImage};
 use gtk::{gio, glib};
 
 use crate::dialogs;
+use crate::dialogs::Conflict;
 use crate::i18n::{tr, trf};
 use crate::jobs::{FollowUp, Job};
-use crate::library::{first_line, shown_name};
+use crate::library::{first_line, numbered_name, same_name, shown_name};
 
 use super::Ui;
 
@@ -261,11 +262,20 @@ impl Ui {
         };
         let current = entry.note.clone().unwrap_or_default();
         let shown = shown_name(&entry);
+        let taken = self
+            .model
+            .borrow()
+            .presets
+            .iter()
+            .filter(|other| other.key != entry.key)
+            .map(shown_name)
+            .collect();
         let ui = Rc::clone(self);
         dialogs::edit_preset(
             &self.window,
             &entry,
             &current,
+            taken,
             self.can_write(),
             move |edit| {
                 if ui.is_busy() || !ui.library_ready() {
@@ -349,30 +359,51 @@ impl Ui {
             note: "",
         };
         dialogs::ask_new_preset(&self.window, &draft, move |name, note| {
-            let exists = ui
-                .model
-                .borrow()
-                .presets
-                .iter()
-                .any(|entry| shown_name(entry).eq_ignore_ascii_case(&name));
             let save_ui = Rc::clone(&ui);
-            let save_name = name.clone();
-            let save = move || {
+            ui.place_preset(&name, move |name, replace| {
                 save_ui.flush_writes_now();
                 save_ui.model.borrow_mut().pending_switch = then_switch;
                 save_ui.send(
                     Command::SavePreset {
-                        name: save_name.clone(),
-                        patch_name: Some(save_name.clone()),
+                        patch_name: Some(name.clone()),
+                        name,
                         note: note.clone(),
+                        replace,
                     },
                     Job::SavePreset,
                 );
-            };
-            if exists {
-                dialogs::confirm_replace(&ui.window, &name, save);
-            } else {
-                save();
+            });
+        });
+    }
+
+    pub(super) fn place_preset(
+        self: &Rc<Self>,
+        name: &str,
+        save: impl Fn(String, Option<String>) + 'static,
+    ) {
+        let (existing, numbered) = {
+            let model = self.model.borrow();
+            let existing = model
+                .presets
+                .iter()
+                .find(|entry| same_name(entry, name))
+                .map(|entry| entry.key.clone());
+            (existing, numbered_name(name, &model.presets))
+        };
+        let Some(existing) = existing else {
+            save(name.to_owned(), None);
+            return;
+        };
+        let original = name.to_owned();
+        let keep = numbered.clone();
+        dialogs::resolve_conflict(&self.window, name, numbered.as_deref(), move |choice| {
+            match choice {
+                Conflict::Replace => save(original.clone(), Some(existing.clone())),
+                Conflict::KeepBoth => {
+                    if let Some(numbered) = keep.clone() {
+                        save(numbered, None);
+                    }
+                }
             }
         });
     }

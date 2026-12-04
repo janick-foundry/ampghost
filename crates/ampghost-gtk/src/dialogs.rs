@@ -107,6 +107,7 @@ fn text_of(view: &gtk::TextView) -> String {
 
 struct EditForm {
     key: String,
+    taken: Vec<String>,
     name: String,
     original_patch: String,
     original_note: String,
@@ -126,7 +127,19 @@ impl EditForm {
         text_of(&self.note)
     }
 
+    fn clashes(&self) -> bool {
+        let patch = self.patch_text();
+        patch != self.original_patch
+            && self
+                .taken
+                .iter()
+                .any(|other| other.eq_ignore_ascii_case(&patch))
+    }
+
     fn edit(&self) -> Option<PresetEdit> {
+        if self.clashes() {
+            return None;
+        }
         let patch = self.patch_text();
         let note = self.note_text();
         let replace_sound = self.amp_ready && self.replace.is_active();
@@ -218,6 +231,7 @@ pub fn edit_preset(
     parent: &impl IsA<gtk::Widget>,
     preset: &PresetEntry,
     note: &str,
+    taken: Vec<String>,
     amp_ready: bool,
     on_save: impl Fn(PresetEdit) + 'static,
 ) {
@@ -237,6 +251,7 @@ pub fn edit_preset(
     }
     let form = Rc::new(EditForm {
         key: preset.key.clone(),
+        taken,
         name: preset.name.clone(),
         original_patch: preset.patch_name.trim_end().to_owned(),
         original_note: note.trim().to_owned(),
@@ -265,6 +280,15 @@ pub fn edit_preset(
         let dialog = dialog.clone();
         move || {
             show_name_hint(&form.patch, &form.patch_hint);
+            if form.clashes() {
+                form.patch.add_css_class("error");
+                form.patch_hint.remove_css_class("dim-label");
+                form.patch_hint.add_css_class("error");
+                form.patch_hint.set_text(&trf(
+                    "A preset named “{name}” already exists.",
+                    &[("name", &form.patch_text())],
+                ));
+            }
             dialog.set_response_enabled("save", form.edit().is_some());
         }
     };
@@ -339,19 +363,45 @@ pub fn show_name_hint(entry: &gtk::Entry, hint: &gtk::Label) -> bool {
     !name.trim().is_empty() && validate_patch_name(name).is_ok()
 }
 
-pub fn confirm_replace(parent: &impl IsA<gtk::Widget>, name: &str, on_yes: impl Fn() + 'static) {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Conflict {
+    Replace,
+    KeepBoth,
+}
+
+pub fn resolve_conflict(
+    parent: &impl IsA<gtk::Widget>,
+    name: &str,
+    numbered: Option<&str>,
+    on_choice: impl Fn(Conflict) + 'static,
+) {
+    let body = numbered.map_or_else(
+        || tr("A preset with this name already exists."),
+        |numbered| {
+            trf(
+                "A preset with this name already exists. Keep Both saves the new one as “{numbered}”.",
+                &[("numbered", numbered)],
+            )
+        },
+    );
     let dialog = adw::AlertDialog::new(
         Some(&trf("Replace “{name}”?", &[("name", name)])),
-        Some(&tr("A preset with this name already exists.")),
+        Some(&body),
     );
-    dialog.add_responses(&[("cancel", &tr("Cancel")), ("replace", &tr("Replace"))]);
+    dialog.add_responses(&[
+        ("cancel", &tr("Cancel")),
+        ("keep", &tr("Keep Both")),
+        ("replace", &tr("Replace")),
+    ]);
+    dialog.set_response_enabled("keep", numbered.is_some());
     dialog.set_response_appearance("replace", adw::ResponseAppearance::Destructive);
-    dialog.set_default_response(Some("cancel"));
+    dialog.set_default_response(Some(if numbered.is_some() { "keep" } else { "cancel" }));
     dialog.set_close_response("cancel");
-    dialog.connect_response(None, move |_, response| {
-        if response == "replace" {
-            on_yes();
-        }
+    dialog.set_prefer_wide_layout(true);
+    dialog.connect_response(None, move |_, response| match response {
+        "replace" => on_choice(Conflict::Replace),
+        "keep" => on_choice(Conflict::KeepBoth),
+        _ => {}
     });
     dialog.present(Some(parent));
 }
