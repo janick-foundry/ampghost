@@ -47,6 +47,9 @@ worked in testing as a Bluetooth MIDI link to the Katana HEAD MK II.
 
 Katana 50 MK III support is under analysis.
 
+AmpGhost works on a connected amp. Until it finds a supported Katana, the window shows only the
+connection status; presets, import and export become available once the amp is connected.
+
 AmpGhost runs on Linux. Release bundles are built for x86_64.
 
 ## Installation
@@ -114,8 +117,7 @@ Choose **Import Presets (.tsl)…** in the main menu and open a file. If the liv
 patches, pick one from the list. AmpGhost shows what it found, for example blocks that are missing
 in older files and get filled with factory defaults, and then offers:
 
-- **Save as Local Preset**: keeps the patch on your computer under a name you choose. This works
-  without the amp connected.
+- **Save as Local Preset**: keeps the patch on your computer under a name you choose.
 - **Send to Temp**: backs up the amp's temporary patch and then loads the imported patch into it.
   Your amp channels are not changed.
 
@@ -127,7 +129,7 @@ an error.
 
 Choose **Export Presets (.tsl)…** in the main menu, tick up to 15 local presets, name the liveset
 and choose where to save it. You can open the file in BOSS Tone Studio or import it into AmpGhost
-again. Export works without the amp connected.
+again.
 
 ## Safety
 

@@ -241,7 +241,7 @@ impl Ui {
             .collect();
         let ui = Rc::clone(self);
         dialogs::edit_preset(&self.window, &entry, taken, self.can_write(), move |edit| {
-            if ui.is_busy() || (edit.replace_sound && !ui.can_write()) {
+            if ui.is_busy() || !ui.library_ready() {
                 return;
             }
             if edit.replace_sound {

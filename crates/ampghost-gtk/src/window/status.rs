@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use adw::prelude::*;
 use ampghost_engine::{Command, Stage};
-use ampghost_protocol::{Channel, KATANA_50_MK2, PatchImage};
+use ampghost_protocol::{Channel, PatchImage};
 use gtk::glib;
 
 use crate::dialogs::{self, SwitchChoice};
@@ -273,6 +273,7 @@ impl Ui {
                 )));
             }
             (Some(_), Some(_)) => {
+                self.set_library_open(true);
                 self.stack.set_visible_child_name("editor");
                 return;
             }
@@ -293,7 +294,24 @@ impl Ui {
                 self.retry_button.set_visible(true);
             }
         }
+        self.set_library_open(false);
         self.stack.set_visible_child_name("status");
+    }
+
+    fn set_library_open(&self, open: bool) {
+        if self.content_toggle.get_visible() == open {
+            return;
+        }
+        if open {
+            self.content_toggle.set_visible(true);
+            self.split.set_enable_show_gesture(true);
+            self.split.set_show_sidebar(self.sidebar_restore.get());
+        } else {
+            self.sidebar_restore.set(self.split.shows_sidebar());
+            self.split.set_show_sidebar(false);
+            self.split.set_enable_show_gesture(false);
+            self.content_toggle.set_visible(false);
+        }
     }
 
     pub(super) fn refresh_header(&self) {
@@ -318,7 +336,7 @@ impl Ui {
             } else {
                 button.remove_css_class("suggested-action");
             }
-            button.set_visible(profile.unwrap_or(&KATANA_50_MK2).has_channel(*channel));
+            button.set_visible(profile.is_some_and(|profile| profile.has_channel(*channel)));
             button.set_tooltip_text(Some(&trf(
                 "Switch to {channel}",
                 &[("channel", channel.label())],

@@ -167,9 +167,14 @@ impl Ui {
     }
 
     pub(super) fn load_tone_file(self: &Rc<Self>, path: PathBuf) {
+        let Some(profile) = self.profile() else {
+            self.toast(&tr("Connect the Katana first"));
+            return;
+        };
+        let format = profile.format;
         let source = path.clone();
         self.run_blocking(
-            move || files::load_tones(&source),
+            move || files::load_tones(&source, format),
             move |ui, result| match result {
                 Ok(file) if file.tones.is_empty() => ui.toast(&tr("The file holds no patches")),
                 Ok(file) => ui.prompt_tone(file),
@@ -240,6 +245,9 @@ impl Ui {
             let save_name = name.clone();
             let save_image = image.clone();
             let save = move || {
+                if !save_ui.library_ready() {
+                    return;
+                }
                 save_ui.send(
                     Command::SaveImportedPreset {
                         name: save_name.clone(),
@@ -274,6 +282,9 @@ impl Ui {
                     &initial,
                     (&tr("BOSS TONE STUDIO liveset (.tsl)"), "tsl"),
                     move |ui, path| {
+                        if !ui.library_ready() {
+                            return;
+                        }
                         ui.send(
                             Command::ExportLiveset { keys, name },
                             Job::ExportPresets(path),

@@ -12,7 +12,7 @@ use ampghost_engine::{
 };
 use ampghost_params::ParamTable;
 use ampghost_protocol::{
-    Channel, DeviceProfile, Dt1, KATANA_50_MK2, PatchImage, PatchOffset, parse_current_channel,
+    Channel, DeviceProfile, Dt1, PatchImage, PatchOffset, parse_current_channel,
 };
 use anyhow::{Context, Result};
 use futures_channel::mpsc::UnboundedReceiver;
@@ -58,6 +58,9 @@ pub struct Ui {
     save_dialog: RefCell<Option<store::SaveDialog>>,
     progress: RefCell<Option<store::Progress>>,
     stack: gtk::Stack,
+    split: adw::OverlaySplitView,
+    content_toggle: gtk::Revealer,
+    sidebar_restore: Cell<bool>,
     status_page: adw::StatusPage,
     retry_button: gtk::Button,
     chain_box: gtk::Box,
@@ -151,13 +154,7 @@ fn install_actions(app: &adw::Application, ui: &Rc<Ui>) {
     simple(
         "search",
         Box::new(|ui| {
-            if let Some(split) = ui
-                .preset_search
-                .ancestor(adw::OverlaySplitView::static_type())
-                .and_then(|widget| widget.downcast::<adw::OverlaySplitView>().ok())
-            {
-                split.set_show_sidebar(true);
-            }
+            ui.split.set_show_sidebar(true);
             ui.preset_search.grab_focus();
         }),
     );
@@ -251,7 +248,7 @@ impl Ui {
         let (header, title, status_label, light, content_toggle) = build_header();
         let (channel_section, channel_buttons, save_button) = build_channels();
         let (sidebar, preset_search, preset_list) = build_sidebar();
-        let chain_picker = chain_picker(table);
+        let chain_picker = chain_picker();
         let (chain, chain_box, output, extras_box) = build_blocks_row(&chain_picker);
         let detail = build_detail();
         let editor = build_editor(&channel_section, &chain, &detail.clamp, &output);
@@ -301,6 +298,9 @@ impl Ui {
             save_dialog: RefCell::new(None),
             progress: RefCell::new(None),
             stack,
+            split: split.clone(),
+            content_toggle,
+            sidebar_restore: Cell::new(false),
             status_page,
             retry_button,
             chain_box,
@@ -382,6 +382,14 @@ impl Ui {
 
     fn can_write(&self) -> bool {
         writable(&self.model.borrow())
+    }
+
+    fn library_ready(&self) -> bool {
+        if self.can_write() {
+            return true;
+        }
+        self.toast(&tr("Connect the Katana first"));
+        false
     }
 
     fn toast(&self, text: &str) {
@@ -869,14 +877,14 @@ impl Ui {
             .as_ref()
             .and_then(|device| device.profile);
         for (channel, button) in &self.channel_buttons {
-            let available = profile.unwrap_or(&KATANA_50_MK2).has_channel(*channel);
-            button.set_sensitive(writable && available && profile.is_some() && !busy);
+            let available = profile.is_some_and(|profile| profile.has_channel(*channel));
+            button.set_sensitive(writable && available && !busy);
         }
         self.preset_list.set_sensitive(writable && !busy);
         let chosen = self.chosen_entry().is_some();
         for (name, enabled) in [
-            ("edit-preset", !busy && chosen),
-            ("delete-preset", !busy && chosen),
+            ("edit-preset", writable && !busy && chosen),
+            ("delete-preset", writable && !busy && chosen),
         ] {
             if let Some(action) = self
                 .window
@@ -889,8 +897,9 @@ impl Ui {
         let has_presets = !self.model.borrow().presets.is_empty();
         for (name, enabled) in [
             ("backup-amp", writable && !busy),
-            ("import-tone", !busy),
-            ("export-presets", !busy && has_presets),
+            ("import-tone", writable && !busy),
+            ("export-presets", writable && !busy && has_presets),
+            ("search", writable),
         ] {
             if let Some(action) = self
                 .window

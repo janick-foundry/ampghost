@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use ampghost_midi::{MidiBackend, PortInfo, PortWatch, katana_candidates};
 use ampghost_params::{ParamTable, ParamsError};
 use ampghost_protocol::{
-    Channel, DeviceProfile, Dt1, KATANA_50_MK2, LinkedType, PATCH_NAME, PatchImage, PatchOffset,
+    Channel, DeviceProfile, Dt1, LinkedType, PATCH_NAME, PROFILES, PatchImage, PatchOffset,
     ProtocolError, verify,
 };
 use ampghost_store::{
@@ -24,7 +24,6 @@ use crate::error::EngineError;
 use crate::session::Session;
 use crate::timings::Timings;
 
-const OFFLINE_PROFILE: &DeviceProfile = &KATANA_50_MK2;
 const EDITOR_OFF_GRACE: Duration = Duration::from_millis(500);
 
 pub struct Engine {
@@ -347,6 +346,13 @@ impl Engine {
             current_channel,
             program_change_map,
         })
+    }
+
+    fn connected_profile(&self) -> Result<&'static DeviceProfile, EngineError> {
+        self.session
+            .as_ref()
+            .ok_or(EngineError::Disconnected)?
+            .profile()
     }
 
     fn session(&mut self) -> Result<&mut Session, EngineError> {
@@ -903,7 +909,7 @@ impl Engine {
         mut image: PatchImage,
     ) -> Result<Event, EngineError> {
         let key = preset_key(&name)?;
-        let profile = OFFLINE_PROFILE;
+        let profile = self.connected_profile()?;
         ampghost_params::conform_to_official(&mut image)?;
         let preset = Preset::new(name.clone(), profile.name, self.clock.timestamp(), image)?;
         let text = encode_preset(&preset, profile.format)?;
@@ -918,16 +924,16 @@ impl Engine {
         if keys.len() > TSL_MAX_PATCHES {
             return Err(StoreError::TooManyPatches(keys.len(), TSL_MAX_PATCHES).into());
         }
-        let profile = OFFLINE_PROFILE;
+        let format = self.connected_profile()?.format;
         let mut patches = Vec::new();
         for key in keys {
             validate_key(key)?;
             let text = String::from_utf8(self.presets.read(key)?)
                 .map_err(|_| EngineError::PresetEncoding)?;
-            let preset = decode_preset(&text, profile.format)?;
+            let preset = decode_preset(&text, format)?;
             patches.push(LiveSetPatch {
                 memo: String::new(),
-                blocks: image_to_blocks(&preset.image, profile.format)?,
+                blocks: image_to_blocks(&preset.image, format)?,
             });
         }
         let text = encode_tsl(name, &patches)?;
@@ -951,11 +957,7 @@ impl Engine {
         if key != previous && self.presets.list()?.contains(&key) {
             return Err(StoreError::AlreadyExists(key).into());
         }
-        let connected = self
-            .session
-            .as_ref()
-            .and_then(|session| session.profile().ok());
-        let profile = connected.unwrap_or(&KATANA_50_MK2);
+        let profile = self.connected_profile()?;
         let existing = decode_preset(&text, profile.format)?;
         let (mut image, model) = if replace_sound {
             let session = self.session()?;
@@ -995,7 +997,10 @@ impl Engine {
         let session = self.session()?;
         let profile = session.profile()?;
         let preset = decode_preset(&text, profile.format)?;
-        if preset.model != profile.name {
+        let other_model = PROFILES
+            .iter()
+            .any(|known| known.name == preset.model && known.name != profile.name);
+        if other_model {
             tracing::warn!(model = %preset.model, "preset was saved for a different model");
         }
         let outcome = session.write_verified(&preset.image, None, sink)?;

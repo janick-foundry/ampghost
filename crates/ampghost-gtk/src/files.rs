@@ -2,14 +2,12 @@ use std::fs::OpenOptions;
 use std::io::Write as _;
 use std::path::Path;
 
-use ampghost_protocol::{DeviceProfile, KATANA_50_MK2, PatchImage};
+use ampghost_protocol::{PatchFormat, PatchImage};
 use ampghost_store::{FullBackup, blocks_to_image, decode_tsl, encode_alb};
 use anyhow::{Context, Result};
 
 use crate::i18n::{tr, trf};
 use crate::report;
-
-const PROFILE: &DeviceProfile = &KATANA_50_MK2;
 
 pub struct Tone {
     pub label: String,
@@ -55,7 +53,7 @@ pub fn save_backup(path: &Path, backup: &FullBackup) -> Result<usize> {
         .count())
 }
 
-pub fn load_tones(path: &Path) -> Result<ToneFile> {
+pub fn load_tones(path: &Path, format: &'static PatchFormat) -> Result<ToneFile> {
     let text =
         std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
     let liveset = decode_tsl(&text)?;
@@ -64,7 +62,7 @@ pub fn load_tones(path: &Path) -> Result<ToneFile> {
         .iter()
         .enumerate()
         .map(|(position, patch)| {
-            let loaded = load_tone(&patch.blocks);
+            let loaded = load_tone(&patch.blocks, format);
             let name = loaded.as_ref().map_or_else(
                 |_| String::new(),
                 |(image, _)| image.name().trim().to_owned(),
@@ -84,9 +82,12 @@ pub fn load_tones(path: &Path) -> Result<ToneFile> {
     })
 }
 
-fn load_tone(blocks: &[ampghost_store::NamedBlock]) -> Result<(PatchImage, String), String> {
+fn load_tone(
+    blocks: &[ampghost_store::NamedBlock],
+    format: &'static PatchFormat,
+) -> Result<(PatchImage, String), String> {
     let (mut image, report) =
-        blocks_to_image(blocks, PROFILE.format).map_err(|error| report::chain(&error))?;
+        blocks_to_image(blocks, format).map_err(|error| report::chain(&error))?;
     let normalised = ampghost_params::conform_to_official(&mut image).map_err(|error| {
         trf(
             "Outside the official ranges: {error}",

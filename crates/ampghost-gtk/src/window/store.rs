@@ -5,7 +5,7 @@ use std::sync::atomic::Ordering;
 
 use adw::prelude::*;
 use ampghost_engine::{Command, EngineError, Event, PendingStore, Stage, StoreReport, StoredCheck};
-use ampghost_protocol::{Channel, KATANA_50_MK2, PatchImage};
+use ampghost_protocol::{Channel, PatchImage};
 use gtk::{gio, glib};
 
 use crate::dialogs;
@@ -517,7 +517,9 @@ fn check_sentence(channel: Channel, check: &StoredCheck) -> String {
 
 impl Ui {
     fn store_targets(&self) -> Vec<Channel> {
-        let profile = self.profile().unwrap_or(&KATANA_50_MK2);
+        let Some(profile) = self.profile() else {
+            return Vec::new();
+        };
         profile
             .channels
             .iter()
@@ -642,15 +644,14 @@ impl Ui {
         targets: &[Channel],
         preselected: Option<Channel>,
     ) -> (gtk::Box, Option<String>, Option<gtk::ToggleButton>) {
-        let profile = self.profile().unwrap_or(&KATANA_50_MK2);
+        let channels = self.profile().map_or(&[][..], |profile| profile.channels);
         let grid = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
             .spacing(6)
             .halign(gtk::Align::Center)
             .build();
         let banks = [
-            profile
-                .channels
+            channels
                 .iter()
                 .copied()
                 .filter(|channel| {
@@ -660,8 +661,7 @@ impl Ui {
                     )
                 })
                 .collect::<Vec<_>>(),
-            profile
-                .channels
+            channels
                 .iter()
                 .copied()
                 .filter(|channel| {

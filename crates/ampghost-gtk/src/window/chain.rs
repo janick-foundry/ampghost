@@ -2,8 +2,6 @@ use std::rc::Rc;
 
 use adw::prelude::*;
 use ampghost_engine::{ChainOutcome, Command};
-use ampghost_params::ParamTable;
-use ampghost_protocol::KATANA_50_MK2;
 use gtk::glib;
 
 use crate::blocks::{self, BlockSpec, Variant};
@@ -34,14 +32,8 @@ pub(super) fn build_blocks_row(
     (chain, chain_box, output, extras_box)
 }
 
-pub(super) fn chain_picker(table: &ParamTable) -> gtk::DropDown {
-    let labels = KATANA_50_MK2
-        .chain_patterns
-        .iter()
-        .map(|pattern| blocks::pattern_label(table, pattern))
-        .collect::<Vec<_>>();
-    let names = labels.iter().map(String::as_str).collect::<Vec<_>>();
-    let picker = gtk::DropDown::from_strings(&names);
+pub(super) fn chain_picker() -> gtk::DropDown {
+    let picker = gtk::DropDown::from_strings(&[]);
     picker.set_halign(gtk::Align::End);
     picker.set_margin_end(ROW_INSET);
     picker.set_tooltip_text(Some(&tr("Signal chain order")));
@@ -300,8 +292,34 @@ impl Ui {
         self.refresh_all();
     }
 
+    fn fill_chain_picker(&self) {
+        let patterns = self
+            .profile()
+            .map_or(&[][..], |profile| profile.chain_patterns);
+        let labels = patterns
+            .iter()
+            .map(|pattern| blocks::pattern_label(self.table, pattern))
+            .collect::<Vec<_>>();
+        let shown = self
+            .chain_picker
+            .model()
+            .and_then(|model| model.downcast::<gtk::StringList>().ok())
+            .map_or_else(Vec::new, |list| {
+                (0..list.n_items())
+                    .filter_map(|index| list.string(index))
+                    .map(String::from)
+                    .collect::<Vec<_>>()
+            });
+        if shown != labels {
+            let names = labels.iter().map(String::as_str).collect::<Vec<_>>();
+            self.chain_picker
+                .set_model(Some(&gtk::StringList::new(&names)));
+        }
+    }
+
     pub(super) fn refresh_chain_picker(&self) {
         let previous = self.updating.replace(true);
+        self.fill_chain_picker();
         let selected = self
             .current_pattern()
             .map_or(gtk::INVALID_LIST_POSITION, u32::from);
