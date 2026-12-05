@@ -19,6 +19,7 @@ use futures_channel::mpsc::UnboundedReceiver;
 use futures_util::StreamExt;
 use gtk::{gio, glib};
 
+use crate::blocks;
 use crate::bridge;
 use crate::dialogs;
 use crate::i18n::{tr, trf};
@@ -99,6 +100,7 @@ pub struct Ui {
 
 pub fn present(app: &adw::Application) -> Result<()> {
     let table = ampghost_params::table().context("loading the parameter table")?;
+    blocks::check_table(table).context("checking the window blocks against the parameter table")?;
     let bridge = bridge::start()?;
     tracing::info!(data = %bridge.data_dir.display(), "engine started");
     let ui = Ui::build(app, table, bridge.handle, bridge.backups_dir, bridge.cancel);
@@ -761,7 +763,13 @@ impl Ui {
                     })
                     .collect::<Vec<_>>();
                 let links = profile.map_or(&[][..], |profile| profile.verify_rules.linked_types);
-                let image = apply_param_writes(self.table, &image, &writes, links).unwrap_or(image);
+                let image = match apply_param_writes(self.table, &image, &writes, links) {
+                    Ok(edited) => edited,
+                    Err(error) => {
+                        tracing::error!(%error, ?writes, "unsent edits could not be kept");
+                        image
+                    }
+                };
                 let baseline = model.baseline.take();
                 if model.held.is_none() {
                     model.held = Some(Held { image, baseline });
@@ -902,9 +910,15 @@ impl Ui {
             return;
         };
         if packet.address() == profile.current_channel {
-            if let Ok(channel) = parse_current_channel(packet.data()) {
-                tracing::info!(%channel, "amp reports channel change");
-                self.model.borrow_mut().channel = Some(channel);
+            match parse_current_channel(packet.data()) {
+                Ok(channel) => {
+                    tracing::info!(%channel, "amp reports channel change");
+                    self.model.borrow_mut().channel = Some(channel);
+                }
+                Err(error) => {
+                    tracing::warn!(%error, data = ?packet.data(), "amp reports a channel that is not understood");
+                    self.model.borrow_mut().channel = None;
+                }
             }
             self.refresh_header();
             return;

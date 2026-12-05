@@ -1017,12 +1017,11 @@ impl Engine {
     ) -> Result<(String, Option<String>), EngineError> {
         if let Some(key) = replace {
             validate_key(&key)?;
-            let kept = self
-                .preset_text(&key)
-                .ok()
-                .and_then(|text| read_preset_summary(&text).ok())
-                .and_then(|summary| summary.note);
-            return Ok((key, note.or(kept)));
+            if note.is_some() {
+                return Ok((key, note));
+            }
+            let kept = read_preset_summary(&self.preset_text(&key)?)?.note;
+            return Ok((key, kept));
         }
         let base = preset_key(name)?;
         let taken = self.presets.list()?;

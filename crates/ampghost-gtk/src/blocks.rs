@@ -1,6 +1,6 @@
 use crate::i18n::tr;
-use ampghost_params::{Area, Param, ParamTable};
-use ampghost_protocol::PatchImage;
+use ampghost_params::{Area, Param, ParamKind, ParamTable};
+use ampghost_protocol::{PROFILES, PatchImage};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Variant {
@@ -348,8 +348,74 @@ pub fn param_value(param: &Param, image: &PatchImage) -> Option<u16> {
 
 const CHAIN_SLOTS: usize = 20;
 
+fn slot_id(slot: usize) -> String {
+    format!("chain_blocks_chain_slot_{slot}")
+}
+
 fn slot_param(table: &ParamTable, slot: usize) -> Option<&Param> {
-    table.get(&format!("chain_blocks_chain_slot_{slot}")).ok()
+    table.get(&slot_id(slot)).ok()
+}
+
+pub fn check_table(table: &ParamTable) -> anyhow::Result<()> {
+    let named = BLOCKS
+        .iter()
+        .flat_map(|spec| [spec.on_param, spec.type_param, spec.select_param])
+        .flatten()
+        .map(str::to_owned);
+    for id in named.chain((0..CHAIN_SLOTS).map(slot_id)) {
+        check_readable(table.get(&id)?)?;
+    }
+    for spec in &BLOCKS {
+        for name in spec.param_blocks {
+            anyhow::ensure!(
+                table.iter().any(|param| param.block() == *name),
+                "block {} lists parameter block {name}, which has no parameters",
+                spec.key
+            );
+        }
+        if spec.subs != Subs::Shared {
+            check_subs(table, spec)?;
+        }
+    }
+    Ok(())
+}
+
+fn check_readable(param: &Param) -> anyhow::Result<()> {
+    let offset = param.patch_offset()?;
+    for profile in PROFILES {
+        let layout = &profile.format.patch_layout;
+        anyhow::ensure!(
+            (0..u32::from(param.size())).all(|distance| layout.contains(offset.plus(distance))),
+            "parameter {} lies outside the patch read from the {}",
+            param.id(),
+            profile.name
+        );
+    }
+    Ok(())
+}
+
+fn check_subs(table: &ParamTable, spec: &BlockSpec) -> anyhow::Result<()> {
+    let Some(id) = spec.type_param else {
+        anyhow::bail!(
+            "block {} has controls per type but no type parameter",
+            spec.key
+        );
+    };
+    let ParamKind::Enum { options } = table.get(id)?.kind() else {
+        anyhow::bail!("type parameter {id} has no list of types");
+    };
+    for option in options {
+        let sub = sub_for(table, spec, option.value);
+        anyhow::ensure!(
+            sub.is_some()
+                && table.iter().any(|param| {
+                    spec.param_blocks.contains(&param.block()) && param.sub() == sub.as_deref()
+                }),
+            "type {} of parameter {id} has no controls assigned",
+            option.label
+        );
+    }
+    Ok(())
 }
 
 fn spec_for_code(table: &ParamTable, code: u8) -> Option<&'static BlockSpec> {
@@ -454,21 +520,21 @@ fn title_case(text: &str) -> String {
         .join(" ")
 }
 
+fn sub_for(table: &ParamTable, spec: &BlockSpec, value: u16) -> Option<String> {
+    match spec.subs {
+        Subs::Shared => None,
+        Subs::Typed => table.sub_for_type(value).map(str::to_owned),
+        Subs::Slot => Some((u32::from(value) + 1).to_string()),
+    }
+}
+
 pub fn block_params(
     table: &'static ParamTable,
     image: &PatchImage,
     spec: &BlockSpec,
 ) -> Vec<&'static Param> {
     let filtered = spec.subs != Subs::Shared;
-    let sub = match spec.subs {
-        Subs::Shared => None,
-        Subs::Typed => type_value(table, image, spec)
-            .and_then(|value| table.sub_for_type(value))
-            .map(str::to_owned),
-        Subs::Slot => {
-            type_value(table, image, spec).map(|value| (u32::from(value) + 1).to_string())
-        }
-    };
+    let sub = type_value(table, image, spec).and_then(|value| sub_for(table, spec, value));
     table
         .iter()
         .filter(|param| param.area() == Area::Patch && !param.is_hidden())

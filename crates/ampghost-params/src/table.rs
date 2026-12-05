@@ -54,8 +54,13 @@ impl ParamTable {
         let sub_by_type = raw
             .mod_fx_type_to_sub
             .into_iter()
-            .filter_map(|(key, sub)| u16::from_str_radix(&key, 16).ok().map(|value| (value, sub)))
-            .collect();
+            .map(|(key, sub)| match u16::from_str_radix(&key, 16) {
+                Ok(value) => Ok((value, sub)),
+                Err(error) => Err(ParamsError::Parse(format!(
+                    "mod_fx_type_to_sub key {key} is not a hex number: {error}"
+                ))),
+            })
+            .collect::<Result<_, _>>()?;
         Ok(Self {
             params,
             by_id,
