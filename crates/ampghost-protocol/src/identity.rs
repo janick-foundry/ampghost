@@ -54,6 +54,10 @@ impl Identity {
         [self.signature[3], self.signature[4]]
     }
 
+    pub const fn model(&self) -> u8 {
+        self.signature[5]
+    }
+
     pub const fn revision(&self) -> [u8; 4] {
         [
             self.signature[5],

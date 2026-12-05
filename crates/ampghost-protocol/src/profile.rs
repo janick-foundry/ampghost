@@ -6,7 +6,7 @@ use crate::format::{MK2_FORMAT, MK2_LINKED, MK2_SYSEX, PatchFormat};
 use crate::identity::Identity;
 use crate::patch::{PATCH_NAME, PatchImage, PatchOffset, Span};
 use crate::plan::{WriteOrder, plan_full_write, plan_partial_write};
-use crate::sysex::{Dt1, Incoming, Rq1, SysexHeader};
+use crate::sysex::{Dt1, Incoming, ROLAND_ID, Rq1, SysexHeader};
 use crate::verify::VerifyRules;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -22,7 +22,8 @@ pub struct DeviceProfile {
     pub name: &'static str,
     pub format: &'static PatchFormat,
     pub sysex: SysexHeader,
-    pub identity_signature: [u8; 9],
+    pub identity_family: [u8; 2],
+    pub identity_model: u8,
     pub current_channel: Address,
     pub current_channel_size: Size,
     pub program_change_map: Address,
@@ -41,7 +42,9 @@ pub struct DeviceProfile {
 
 impl DeviceProfile {
     pub fn matches(&self, identity: &Identity) -> bool {
-        identity.signature() == self.identity_signature
+        identity.manufacturer() == ROLAND_ID
+            && identity.family() == self.identity_family
+            && identity.model() == self.identity_model
     }
 
     pub fn encode_request(&self, request: &Rq1) -> Vec<u8> {
@@ -241,6 +244,7 @@ const MK2_AMP_DERIVED: [Span; 2] = [
     Span::between(PatchOffset::new(0x06, 0x50), PatchOffset::new(0x06, 0x61)),
 ];
 
+const MK2_IDENTITY_FAMILY: [u8; 2] = [0x33, 0x03];
 const MK2_CURRENT_CHANNEL: Address = Address::from_parts(0x00, 0x01, 0x00, 0x00);
 const MK2_CURRENT_CHANNEL_SIZE: Size = Size::from_parts(0x00, 0x00, 0x00, 0x02);
 const MK2_PROGRAM_CHANGE_MAP: Address = Address::from_parts(0x00, 0x02, 0x00, 0x0C);
@@ -387,7 +391,8 @@ pub static KATANA_50_MK2: DeviceProfile = DeviceProfile {
     name: "BOSS Katana 50 MK II",
     format: &MK2_FORMAT,
     sysex: MK2_SYSEX,
-    identity_signature: [0x41, 0x33, 0x03, 0x00, 0x00, 0x05, 0x00, 0x00, 0x00],
+    identity_family: MK2_IDENTITY_FAMILY,
+    identity_model: 0x05,
     current_channel: MK2_CURRENT_CHANNEL,
     current_channel_size: MK2_CURRENT_CHANNEL_SIZE,
     program_change_map: MK2_PROGRAM_CHANGE_MAP,
@@ -419,7 +424,8 @@ pub static KATANA_HEAD_MK2: DeviceProfile = DeviceProfile {
     name: "BOSS Katana HEAD MK II",
     format: &MK2_FORMAT,
     sysex: MK2_SYSEX,
-    identity_signature: [0x41, 0x33, 0x03, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00],
+    identity_family: MK2_IDENTITY_FAMILY,
+    identity_model: 0x08,
     current_channel: MK2_CURRENT_CHANNEL,
     current_channel_size: MK2_CURRENT_CHANNEL_SIZE,
     program_change_map: MK2_PROGRAM_CHANGE_MAP,

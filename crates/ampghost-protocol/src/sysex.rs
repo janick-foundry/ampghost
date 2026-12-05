@@ -6,7 +6,7 @@ use crate::identity::Identity;
 
 const SYSEX_START: u8 = 0xF0;
 const SYSEX_END: u8 = 0xF7;
-const ROLAND_ID: u8 = 0x41;
+pub(crate) const ROLAND_ID: u8 = 0x41;
 const COMMAND_RQ1: u8 = 0x11;
 const COMMAND_DT1: u8 = 0x12;
 const PROGRAM_CHANGE_CHANNEL_1: u8 = 0xC0;
