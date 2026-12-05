@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::error::StoreError;
-use crate::preset::{PRESET_FORMAT, PRESET_VERSION, preset_version, written_note};
+use crate::preset::{PRESET_FORMAT, PRESET_VERSION, preset_version};
 
 const TITLE_AND_PATCH_NAME_VERSION: u32 = 1;
 const NAME_AND_NOTE_VERSION: u32 = 2;
@@ -72,12 +72,14 @@ fn title_to_note(text: &str) -> Result<String, StoreError> {
     let title = titled.name.trim();
     let note = titled
         .note
-        .or_else(|| (title != name).then(|| title.to_owned()));
+        .or_else(|| (title != name).then(|| title.to_owned()))
+        .map(|text| text.trim().to_owned())
+        .filter(|text| !text.is_empty());
     let noted = NotedPreset {
         format: PRESET_FORMAT,
         version: NAME_AND_NOTE_VERSION,
         name,
-        note: written_note(note),
+        note,
         model: titled.model,
         created: titled.created,
         base: titled.base,

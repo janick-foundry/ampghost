@@ -37,7 +37,7 @@ impl Preset {
     }
 }
 
-pub(crate) fn written_note(note: Option<String>) -> Option<String> {
+fn written_note(note: Option<String>) -> Option<String> {
     note.map(|text| text.trim().to_owned())
         .filter(|text| !text.is_empty())
 }
