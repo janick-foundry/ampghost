@@ -65,6 +65,11 @@ Changes made to the derived data
   BOSS writes them (T.Wah, Graphic EQ, Parametric EQ, Guitar Sim, AC Guitar Sim, AC Processor,
   Uni-V, Ring Mod, Phaser 90E, Flanger 117E, Wah 95E, DC-30, VO Wah, LPF, BPF, DST+, SDE-3000,
   MS-1959 I, MS-1959 I+II, Delay + Reverb). The hidden chain slot choices are unchanged.
+* Choice labels taken over from FxFloorBoard were renamed to the BOSS TONE STUDIO names where
+  they differed: booster Oct Fuzz, Overdrive, T-Scream, RAT, Guv DS; pedal wah Fat Wah,
+  Light Wah, 7-String Wah, Reso Wah; compressor Hi-Band; phaser 4-Stage, 8-Stage, 12-Stage;
+  pitch shifter 2-Voice; limiter ratio ∞:1; EQ type Parametric EQ and GE-10; EQ 2 position
+  Amp In and Amp Out; reverb Hall and Modulate. Kilohertz values end in a lower-case k.
 * Two choices stay narrower than the official ranges after a live test on 2026-11-27:
   00 19 Booster Custom Type ends at 7 because the amp rejects 8 (written 8, read back 7), and
   00 21 Amp Type leaves out 25 to 27, which the amp accepts but which give no usable sound,
