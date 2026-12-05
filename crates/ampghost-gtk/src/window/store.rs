@@ -16,6 +16,8 @@ use crate::report;
 use super::Ui;
 use super::model::editable_differs;
 
+const SAVE_TARGETS_PER_ROW: usize = 4;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Origin {
     Save,
@@ -650,7 +652,7 @@ impl Ui {
             .spacing(6)
             .halign(gtk::Align::Center)
             .build();
-        let banks = [
+        let [bank_a, bank_b] = [
             channels
                 .iter()
                 .copied()
@@ -672,10 +674,15 @@ impl Ui {
                 })
                 .collect::<Vec<_>>(),
         ];
+        let rows = if bank_a.len() + bank_b.len() <= SAVE_TARGETS_PER_ROW {
+            vec![[bank_a, bank_b].concat()]
+        } else {
+            vec![bank_a, bank_b]
+        };
         let mut leader: Option<gtk::ToggleButton> = None;
         let mut preselect = None;
         let mut note = None;
-        for channels in banks {
+        for channels in rows {
             if channels.is_empty() {
                 continue;
             }
