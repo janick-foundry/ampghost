@@ -51,15 +51,16 @@ and reconnects whenever you unplug it and plug it back in. Check
 | --- | --- | --- |
 | Katana 50 MK II | ✅ Yes | ✅ Tested |
 | Katana HEAD MK II | ✅ Yes | ✅ Tested |
-| Katana 100 MK II | ❌ No | ❔ Not tested yet, [can you help?](https://github.com/janick-foundry/ampghost/issues/new) |
-| Katana 100/212 MK II | ❌ No | ❔ Not tested yet, [can you help?](https://github.com/janick-foundry/ampghost/issues/new) |
-| Katana 50 MK II EX | ❌ No | ❔ Not tested yet, [can you help?](https://github.com/janick-foundry/ampghost/issues/new) |
-| Katana Artist MK II | ❌ No | ❔ Not tested yet, [can you help?](https://github.com/janick-foundry/ampghost/issues/new) |
-| Katana Artist HEAD MK II | ❌ No | ❔ Not tested yet, [can you help?](https://github.com/janick-foundry/ampghost/issues/new) |
+| Katana 100 MK II | ✅ Yes | ❔ Not tested yet, [can you help?](https://github.com/janick-foundry/ampghost/issues/new?template=test-report.md) |
+| Katana 100/212 MK II | ✅ Yes | ❔ Not tested yet, [can you help?](https://github.com/janick-foundry/ampghost/issues/new?template=test-report.md) |
+| Katana 50 MK II EX | ✅ Yes | ❔ Not tested yet, [can you help?](https://github.com/janick-foundry/ampghost/issues/new?template=test-report.md) |
+| Katana Artist MK II | ✅ Yes | ❔ Not tested yet, [can you help?](https://github.com/janick-foundry/ampghost/issues/new?template=test-report.md) |
+| Katana Artist HEAD MK II | ✅ Yes | ❔ Not tested yet, [can you help?](https://github.com/janick-foundry/ampghost/issues/new?template=test-report.md) |
 
-AmpGhost writes nothing to a model that nobody has tried on a real amp yet. If you own one of
-them, [open an issue](https://github.com/janick-foundry/ampghost/issues/new) and say which model
-you have. The Katana MK III is not supported.
+AmpGhost handles the models that are not tested yet the same way the official BOSS Tone Studio
+does, but nobody has tried it on one of them yet. If you own one,
+[send a test report](https://github.com/janick-foundry/ampghost/issues/new?template=test-report.md) and tell us how it went.
+The Katana MK III is not supported.
 
 ## Install
 

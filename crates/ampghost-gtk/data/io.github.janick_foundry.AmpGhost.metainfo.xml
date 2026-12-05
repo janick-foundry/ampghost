@@ -17,7 +17,7 @@
       <li>Switch amp channels</li>
       <li>Back up the amp to a BOSS TONE STUDIO file and import or export presets in the .tsl format</li>
     </ul>
-    <p>AmpGhost writes edits to the temporary patch of the amp. It stores to a channel only when you use Save to Channel and confirm, and it never writes system settings. The temporary patch is backed up automatically before a whole patch replaces it. The Katana 50 MK II and the Katana HEAD MK II are supported.</p>
+    <p>AmpGhost writes edits to the temporary patch of the amp. It stores to a channel only when you use Save to Channel and confirm, and it never writes system settings. The temporary patch is backed up automatically before a whole patch replaces it. The whole Katana MK II family is supported: the 50, 50 EX, 100, 100/212, HEAD, Artist and Artist HEAD.</p>
     <p>BOSS and KATANA are trademarks of Roland Corporation. AmpGhost is not affiliated with or endorsed by Roland Corporation.</p>
   </description>
   <launchable type="desktop-id">io.github.janick_foundry.AmpGhost.desktop</launchable>
