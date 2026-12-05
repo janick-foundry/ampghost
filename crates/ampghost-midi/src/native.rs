@@ -155,7 +155,10 @@ fn watch_loop(seq: &Seq, open: &Registry, notify: &dyn Fn(), stop: &AtomicBool) 
     let mut failures = 0_u32;
     while !stop.load(Ordering::SeqCst) {
         let relevant = match announced(seq) {
-            Ok(relevant) => relevant,
+            Ok(relevant) => {
+                failures = 0;
+                relevant
+            }
             Err(error) => {
                 failures += 1;
                 if failures > 20 {
@@ -183,7 +186,6 @@ fn watch_loop(seq: &Seq, open: &Registry, notify: &dyn Fn(), stop: &AtomicBool) 
         tracing::info!(ports = present.len(), "MIDI ports changed");
         mark_gone(open, &present);
         known = present;
-        failures = 0;
         notify();
     }
 }
