@@ -52,6 +52,9 @@ Changes made to the derived data
   06 2D to 06 35, and the remaining choices follow the official menu order.
 * 02 08 and 04 08 Phaser Step Rate were widened to the official range 0 (Off) to 101 (100)
   and verified live on 2026-11-29.
+* 02 41 to 02 45 (MOD Top, Body, Low, High, Level) were listed under the Compressor (ACS)
+  instead of AC Guitar Sim (AGS). They now belong to AC Guitar Sim, matching PRM_FX1_ACSIM_* in
+  address_map.js and the FX entries at 04 41 to 04 45.
 * Two choices stay narrower than the official ranges after a live test on 2026-11-27:
   00 19 Booster Custom Type ends at 7 because the amp rejects 8 (written 8, read back 7), and
   00 21 Amp Type leaves out 25 to 27, which the amp accepts but which give no usable sound,
