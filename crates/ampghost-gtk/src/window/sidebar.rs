@@ -24,6 +24,7 @@ pub(super) fn sidebar_toggle() -> gtk::ToggleButton {
 pub(super) fn build_split(
     sidebar: &gtk::Box,
     header: &adw::HeaderBar,
+    shared_banner: &adw::Banner,
     stack: &gtk::Stack,
     content_toggle: &gtk::Revealer,
 ) -> adw::OverlaySplitView {
@@ -33,6 +34,7 @@ pub(super) fn build_split(
     sidebar_pane.set_content(Some(sidebar));
     let content_pane = adw::ToolbarView::new();
     content_pane.add_top_bar(header);
+    content_pane.add_top_bar(shared_banner);
     content_pane.set_content(Some(stack));
     let split = adw::OverlaySplitView::builder()
         .sidebar(&sidebar_pane)

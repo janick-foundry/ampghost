@@ -69,6 +69,14 @@ pub(super) fn build_header() -> Header {
     (header, title, status_label, light, reveal)
 }
 
+pub(super) fn build_shared_banner() -> adw::Banner {
+    adw::Banner::builder()
+        .use_markup(false)
+        .button_label(tr("Reload From Amp"))
+        .action_name("win.reload")
+        .build()
+}
+
 pub(super) type Channels = (adw::Clamp, Vec<(Channel, gtk::Button)>, gtk::Button);
 
 pub(super) fn build_channels() -> Channels {
@@ -342,6 +350,29 @@ impl Ui {
                 &[("channel", channel.label())],
             )));
         }
+    }
+
+    pub(super) fn show_other_senders(&self, senders: Vec<String>) {
+        self.model.borrow_mut().other_senders = senders;
+        self.refresh_shared_banner();
+    }
+
+    pub(super) fn refresh_shared_banner(&self) {
+        let applications = {
+            let model = self.model.borrow();
+            model
+                .device
+                .as_ref()
+                .map(|_| model.other_senders.join(", "))
+                .filter(|names| !names.is_empty())
+        };
+        if let Some(applications) = &applications {
+            self.shared_banner.set_title(&trf(
+                "Also connected to the Katana: {applications}. Changes made there do not show up here.",
+                &[("applications", applications)],
+            ));
+        }
+        self.shared_banner.set_revealed(applications.is_some());
     }
 
     pub(super) fn refresh_light(&self) {

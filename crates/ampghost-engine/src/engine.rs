@@ -39,6 +39,7 @@ pub struct Engine {
     auto_connect: bool,
     next_port_check: Option<Instant>,
     probed: HashMap<String, u8>,
+    other_senders: Option<Vec<String>>,
     watch: Option<PortWatch>,
     cancel: Arc<AtomicBool>,
 }
@@ -61,6 +62,7 @@ impl Engine {
             auto_connect: false,
             next_port_check: None,
             probed: HashMap::new(),
+            other_senders: None,
             watch: None,
             cancel: Arc::new(AtomicBool::new(false)),
         }
@@ -97,12 +99,47 @@ impl Engine {
             let listed = ports.iter().any(|candidate| candidate.name == port);
             if !listed || !session.is_present() {
                 self.disconnect(sink);
+            } else {
+                self.report_other_senders(sink);
             }
             return;
         }
         if self.auto_connect {
             self.connect_new(&ports, sink);
         }
+    }
+
+    fn report_other_senders(&mut self, sink: &mut dyn FnMut(Event)) {
+        let Some(session) = self.session.as_ref() else {
+            return;
+        };
+        let port = PortInfo {
+            name: session.device().port.clone(),
+        };
+        let senders = match self.backend.other_senders(&port) {
+            Ok(senders) => senders,
+            Err(error) => {
+                tracing::debug!(
+                    error = &error as &dyn std::error::Error,
+                    "listing other senders failed"
+                );
+                return;
+            }
+        };
+        if self.other_senders.as_ref() == Some(&senders) {
+            return;
+        }
+        if senders.is_empty() {
+            tracing::info!(port = %port.name, "no other application can send to the Katana");
+        } else {
+            tracing::warn!(
+                port = %port.name,
+                applications = ?senders,
+                "other applications can send to the Katana, their changes are not tracked"
+            );
+        }
+        self.other_senders = Some(senders.clone());
+        sink(Event::OtherSenders(senders));
     }
 
     fn disconnect(&mut self, sink: &mut dyn FnMut(Event)) {
@@ -141,6 +178,7 @@ impl Engine {
                     }
                     tracing::info!(port = %port.name, "Katana connected");
                     sink(Event::Reconnected(report));
+                    self.report_other_senders(sink);
                     return;
                 }
                 Err(error) => {
@@ -192,6 +230,9 @@ impl Engine {
             return;
         }
         self.forward_unsolicited(deferred, sink);
+        if self.other_senders.is_none() {
+            self.report_other_senders(sink);
+        }
     }
 
     pub fn poll(&mut self, window: Duration, sink: &mut dyn FnMut(Event)) {
@@ -341,6 +382,7 @@ impl Engine {
     }
 
     fn probe(&mut self, port: &PortInfo) -> Result<DetectReport, EngineError> {
+        self.other_senders = None;
         let transport = self.backend.open(port)?;
         let session = Session::identify(transport, Arc::clone(&self.clock), self.timings)?;
         let session = self.session.insert(session);

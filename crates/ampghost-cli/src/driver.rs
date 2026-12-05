@@ -150,6 +150,9 @@ impl Driver {
                 Event::Reconnected(report) => {
                     tracing::info!(model = %report.device.model_name(), "Katana connected");
                 }
+                Event::OtherSenders(senders) => {
+                    tracing::debug!(applications = ?senders, "other senders reported");
+                }
                 Event::Disconnected { port } => {
                     return Err(anyhow!("Katana on {port} disconnected"));
                 }

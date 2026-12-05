@@ -8,7 +8,7 @@ use std::sync::atomic::AtomicBool;
 use adw::prelude::*;
 use ampghost_engine::{
     AmpSwitch, Command, DetectReport, EngineError, EngineHandle, Envelope, Event, ParamWrite,
-    SwitchOutcome, WriteOutcome, apply_param_writes,
+    RequestId, SwitchOutcome, WriteOutcome, apply_param_writes,
 };
 use ampghost_params::ParamTable;
 use ampghost_protocol::{
@@ -38,7 +38,7 @@ use chain::{Card, build_blocks_row, chain_picker};
 use detail::{build_detail, build_editor};
 use model::{Held, Model, Trial, editable_differs, writable};
 use sidebar::{build_sidebar, build_split};
-use status::{build_channels, build_header};
+use status::{build_channels, build_header, build_shared_banner};
 
 type Handler = Box<dyn Fn(&Rc<Ui>)>;
 
@@ -50,6 +50,7 @@ pub struct Ui {
     status_active: Rc<Cell<bool>>,
     status_label: gtk::Label,
     light: gtk::Box,
+    shared_banner: adw::Banner,
     channel_buttons: Vec<(Channel, gtk::Button)>,
     save_button: gtk::Button,
     backups_dir: PathBuf,
@@ -252,7 +253,8 @@ impl Ui {
         stack.add_named(&status_page, Some("status"));
         stack.add_named(&editor, Some("editor"));
 
-        let split = build_split(&library.root, &header, &stack, &content_toggle);
+        let banner = build_shared_banner();
+        let split = build_split(&library.root, &header, &banner, &stack, &content_toggle);
         let toasts = adw::ToastOverlay::new();
         toasts.set_child(Some(&split));
         let window = adw::ApplicationWindow::builder()
@@ -276,6 +278,7 @@ impl Ui {
             status_active: Rc::new(Cell::new(false)),
             status_label,
             light,
+            shared_banner: banner,
             channel_buttons,
             save_button,
             backups_dir,
@@ -386,23 +389,24 @@ impl Ui {
         self.toasts.add_toast(toast);
     }
 
+    fn finished_job(&self, request: Option<RequestId>, event: &Event) -> Option<Job> {
+        let request = request.filter(|_| event.is_terminal())?;
+        let job = self.jobs.borrow_mut().finish(request);
+        if job.is_none() {
+            tracing::debug!(%request, "answer to a request without a job");
+        }
+        job
+    }
+
     fn handle_event(self: &Rc<Self>, envelope: Envelope) {
         let Envelope { request, event } = envelope;
-        let job = match request {
-            Some(request) if event.is_terminal() => {
-                let job = self.jobs.borrow_mut().finish(request);
-                if job.is_none() {
-                    tracing::debug!(%request, "answer to a request without a job");
-                }
-                job
-            }
-            _ => None,
-        };
+        let job = self.finished_job(request, &event);
         let ended = job.is_some();
         match event {
             Event::Progress(stage) => self.show_stage(stage),
             Event::Unsolicited(packet) => self.apply_unsolicited(&packet),
             Event::AmpSwitched(switch) => self.follow_amp_switch(switch),
+            Event::OtherSenders(senders) => self.show_other_senders(senders),
             Event::Detected(report) => self.on_detected(report),
             Event::Reconnected(report) => self.on_reconnected(report),
             Event::Disconnected { port } => self.on_disconnected(&port),
@@ -634,6 +638,7 @@ impl Ui {
             (_, EngineError::NotFound { .. }) | (Some(Job::Detect), _) => {
                 let mut model = self.model.borrow_mut();
                 model.device = None;
+                model.other_senders.clear();
                 model.image = None;
                 model.baseline = None;
                 model.failed_detect = true;
@@ -755,6 +760,7 @@ impl Ui {
                 }
             }
             model.device = None;
+            model.other_senders.clear();
             model.applied_preset = None;
             model.channel = None;
             model.image = None;
@@ -916,6 +922,7 @@ impl Ui {
     fn refresh_all(self: &Rc<Self>) {
         self.refresh_stack();
         self.refresh_header();
+        self.refresh_shared_banner();
         self.refresh_chain();
         self.refresh_params();
         self.refresh_library_selection();

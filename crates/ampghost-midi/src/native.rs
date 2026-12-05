@@ -6,7 +6,10 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use alsa::poll::Descriptors;
-use alsa::seq::{Addr, ClientIter, EventType, PortCap, PortIter, PortSubscribe, PortType, Seq};
+use alsa::seq::{
+    Addr, ClientIter, EventType, PortCap, PortIter, PortSubscribe, PortSubscribeIter, PortType,
+    QuerySubsType, Seq,
+};
 use midir::{Ignore, MidiInput, MidiInputConnection, MidiOutput, MidiOutputConnection};
 
 use crate::assemble::SysexAssembler;
@@ -19,7 +22,14 @@ const ANNOUNCE_PORT_NAME: &CStr = c"announce";
 const RECEIVE_SLICE: Duration = Duration::from_millis(50);
 const WATCH_SLICE_MILLIS: i32 = 200;
 
-type Registry = Arc<Mutex<Vec<(String, Weak<AtomicBool>)>>>;
+#[derive(Debug)]
+struct OpenPort {
+    name: String,
+    gone: Weak<AtomicBool>,
+    own_senders: BTreeSet<i32>,
+}
+
+type Registry = Arc<Mutex<Vec<OpenPort>>>;
 
 #[derive(Debug, Default)]
 pub struct MidirBackend {
@@ -32,10 +42,10 @@ impl MidirBackend {
     }
 }
 
-fn port_names(seq: &Seq) -> BTreeSet<String> {
+fn midi_ports(seq: &Seq) -> Vec<(String, Addr)> {
     let wanted = PortCap::READ | PortCap::SUBS_READ | PortCap::WRITE | PortCap::SUBS_WRITE;
     let kinds = PortType::MIDI_GENERIC | PortType::SYNTH | PortType::APPLICATION;
-    let mut names = BTreeSet::new();
+    let mut found = Vec::new();
     for client in ClientIter::new(seq) {
         let Ok(client_name) = client.get_name().map(str::to_owned) else {
             continue;
@@ -45,25 +55,57 @@ fn port_names(seq: &Seq) -> BTreeSet<String> {
                 continue;
             }
             if let Ok(port_name) = port.get_name() {
-                names.insert(format!(
-                    "{client_name}:{port_name} {}:{}",
-                    port.get_client(),
-                    port.get_port()
+                let address = Addr {
+                    client: port.get_client(),
+                    port: port.get_port(),
+                };
+                found.push((
+                    format!(
+                        "{client_name}:{port_name} {}:{}",
+                        address.client, address.port
+                    ),
+                    address,
                 ));
             }
         }
     }
-    names
+    found
+}
+
+fn port_names(seq: &Seq) -> BTreeSet<String> {
+    midi_ports(seq).into_iter().map(|(name, _)| name).collect()
+}
+
+fn port_address(seq: &Seq, name: &str) -> Result<Addr, MidiError> {
+    midi_ports(seq)
+        .into_iter()
+        .find_map(|(candidate, address)| (candidate == name).then_some(address))
+        .ok_or_else(|| MidiError::PortNotFound(name.to_owned()))
+}
+
+fn sender_clients(seq: &Seq, port: Addr) -> BTreeSet<i32> {
+    PortSubscribeIter::new(seq, port, QuerySubsType::WRITE)
+        .map(|subscription| subscription.get_sender().client)
+        .collect()
+}
+
+fn own_senders(open: &Registry, name: &str) -> BTreeSet<i32> {
+    open.lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .iter()
+        .filter(|entry| entry.name == name && entry.gone.strong_count() > 0)
+        .flat_map(|entry| entry.own_senders.iter().copied())
+        .collect()
 }
 
 fn mark_gone(open: &Registry, present: &BTreeSet<String>) {
     let mut entries = open.lock().unwrap_or_else(PoisonError::into_inner);
-    entries.retain(|(name, flag)| {
-        let Some(flag) = flag.upgrade() else {
+    entries.retain(|entry| {
+        let Some(flag) = entry.gone.upgrade() else {
             return false;
         };
-        if !present.contains(name) && !flag.swap(true, Ordering::SeqCst) {
-            tracing::info!(port = %name, "MIDI port disappeared");
+        if !present.contains(&entry.name) && !flag.swap(true, Ordering::SeqCst) {
+            tracing::info!(port = %entry.name, "MIDI port disappeared");
         }
         true
     });
@@ -155,14 +197,25 @@ impl MidiBackend for MidirBackend {
     }
 
     fn open(&self, port: &PortInfo) -> Result<Box<dyn MidiTransport>, MidiError> {
+        let seq = Seq::open(None, None, true)?;
+        let address = port_address(&seq, &port.name)?;
+        let senders_before = sender_clients(&seq, address);
         let (sender, receiver) = mpsc::channel();
         let input = connect_input(&port.name, sender)?;
         let output = connect_output(&port.name)?;
+        let own_senders = sender_clients(&seq, address)
+            .difference(&senders_before)
+            .copied()
+            .collect();
         let gone = Arc::new(AtomicBool::new(false));
         self.open
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .push((port.name.clone(), Arc::downgrade(&gone)));
+            .push(OpenPort {
+                name: port.name.clone(),
+                gone: Arc::downgrade(&gone),
+                own_senders,
+            });
         tracing::debug!(port = %port.name, "opened MIDI port");
         Ok(Box::new(MidirTransport {
             name: port.name.clone(),
@@ -184,6 +237,18 @@ impl MidiBackend for MidirBackend {
             .map_err(MidiError::Watcher)?;
         tracing::info!("watching MIDI port announcements");
         Ok(PortWatch::new(stop, thread))
+    }
+
+    fn other_senders(&self, port: &PortInfo) -> Result<Vec<String>, MidiError> {
+        let seq = Seq::open(None, None, true)?;
+        let address = port_address(&seq, &port.name)?;
+        let own = own_senders(&self.open, &port.name);
+        let mut names = BTreeSet::new();
+        for client in sender_clients(&seq, address).difference(&own) {
+            let info = seq.get_any_client_info(*client)?;
+            names.insert(info.get_name()?.to_owned());
+        }
+        Ok(names.into_iter().collect())
     }
 }
 

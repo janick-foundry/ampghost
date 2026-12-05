@@ -35,6 +35,10 @@ pub trait MidiBackend: Send {
         drop(notify);
         Err(MidiError::WatchUnavailable)
     }
+
+    fn other_senders(&self, _port: &PortInfo) -> Result<Vec<String>, MidiError> {
+        Ok(Vec::new())
+    }
 }
 
 #[derive(Debug)]

@@ -347,6 +347,7 @@ pub enum Event {
     Backups(Vec<String>),
     Unsolicited(Dt1),
     AmpSwitched(AmpSwitch),
+    OtherSenders(Vec<String>),
     Disconnected {
         port: String,
     },
@@ -363,6 +364,7 @@ impl Event {
                 | Self::StoreStarted(_)
                 | Self::Unsolicited(_)
                 | Self::AmpSwitched(_)
+                | Self::OtherSenders(_)
                 | Self::Disconnected { .. }
                 | Self::Reconnected(_)
         )

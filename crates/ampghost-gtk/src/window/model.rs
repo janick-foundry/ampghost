@@ -4,6 +4,7 @@ use ampghost_protocol::{Channel, DeviceProfile, PatchImage};
 #[derive(Default)]
 pub(super) struct Model {
     pub(super) device: Option<DeviceInfo>,
+    pub(super) other_senders: Vec<String>,
     pub(super) channel: Option<Channel>,
     pub(super) image: Option<PatchImage>,
     pub(super) baseline: Option<PatchImage>,
