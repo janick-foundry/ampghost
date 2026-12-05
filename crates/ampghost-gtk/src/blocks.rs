@@ -439,18 +439,7 @@ pub fn pretty_label(label: &str) -> String {
     {
         return title_case(inner);
     }
-    let shouting = trimmed.chars().any(char::is_alphabetic)
-        && !trimmed.chars().any(char::is_lowercase)
-        && trimmed
-            .chars()
-            .filter(|character| character.is_alphabetic())
-            .count()
-            >= 3;
-    if shouting {
-        title_case(trimmed)
-    } else {
-        trimmed.to_owned()
-    }
+    trimmed.to_owned()
 }
 
 fn title_case(text: &str) -> String {
