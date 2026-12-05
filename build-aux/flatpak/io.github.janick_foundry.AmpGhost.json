@@ -3,9 +3,6 @@
   "runtime": "org.gnome.Platform",
   "runtime-version": "51",
   "sdk": "org.gnome.Sdk",
-  "sdk-extensions": [
-    "org.freedesktop.Sdk.Extension.rust-stable"
-  ],
   "command": "ampghost",
   "finish-args": [
     "--share=ipc",
@@ -13,21 +10,22 @@
     "--socket=fallback-x11",
     "--device=all"
   ],
-  "build-options": {
-    "append-path": "/usr/lib/sdk/rust-stable/bin"
-  },
   "modules": [
     {
       "name": "ampghost",
       "buildsystem": "simple",
       "build-options": {
+        "prepend-path": "/run/build/ampghost/toolchain/bin",
         "env": {
           "CARGO_HOME": "/run/build/ampghost/cargo",
           "CARGO_NET_OFFLINE": "true"
         }
       },
       "build-commands": [
-        "cargo --offline build --release --locked --ignore-rust-version -p ampghost-gtk",
+        "toolchain-dist/rustc/install.sh --prefix=/run/build/ampghost/toolchain --disable-ldconfig",
+        "toolchain-dist/cargo/install.sh --prefix=/run/build/ampghost/toolchain --disable-ldconfig",
+        "toolchain-dist/rust-std/install.sh --prefix=/run/build/ampghost/toolchain --disable-ldconfig",
+        "cargo --offline build --release --locked -p ampghost-gtk",
         "install -Dm755 target/release/ampghost -t /app/bin",
         "install -Dm644 crates/ampghost-gtk/data/io.github.janick_foundry.AmpGhost.desktop -t /app/share/applications",
         "install -Dm644 crates/ampghost-gtk/data/io.github.janick_foundry.AmpGhost.metainfo.xml -t /app/share/metainfo",
@@ -48,6 +46,24 @@
             "flatpak_app",
             "repo"
           ]
+        },
+        {
+          "type": "archive",
+          "url": "https://static.rust-lang.org/dist/2026-11-27/rustc-1.100.1-x86_64-unknown-linux-gnu.tar.xz",
+          "sha256": "e8e8f0a79da23a7526aea34f2da59e96ea8f51e4ef5e5a3831f71f41e63a495e",
+          "dest": "toolchain-dist/rustc"
+        },
+        {
+          "type": "archive",
+          "url": "https://static.rust-lang.org/dist/2026-11-27/cargo-1.100.1-x86_64-unknown-linux-gnu.tar.xz",
+          "sha256": "f0a81f7ea2e3238e85fadb3b9f5bc03111ed368697a04dd350567f6ed836d638",
+          "dest": "toolchain-dist/cargo"
+        },
+        {
+          "type": "archive",
+          "url": "https://static.rust-lang.org/dist/2026-11-27/rust-std-1.100.1-x86_64-unknown-linux-gnu.tar.xz",
+          "sha256": "27c6ff8ce7d6a968dc98c74e0c214a92a1e7b61d7c2b027189040bc649a4bdc1",
+          "dest": "toolchain-dist/rust-std"
         },
         "cargo-sources.json"
       ]

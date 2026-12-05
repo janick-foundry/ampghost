@@ -144,8 +144,8 @@ again.
 <details>
 <summary>Build from source</summary>
 
-Requires Rust 1.99, the ALSA development files and the GTK 4.22 and libadwaita 1.9 development
-files.
+Requires the Rust toolchain named in `rust-toolchain.toml` (rustup installs it on the first
+build), the ALSA development files and the GTK 4.22 and libadwaita 1.9 development files.
 
 ```sh
 cargo build --release
@@ -154,8 +154,8 @@ cargo build --release
 
 `./check.sh` runs formatting, clippy, the build, `cargo deny` and the project checks.
 
-To build the Flatpak bundle you need `flatpak-builder` and the GNOME 51 SDK with the Rust stable
-extension from Flathub:
+To build the Flatpak bundle you need `flatpak-builder` and the GNOME 51 SDK from Flathub. The
+build downloads the same Rust toolchain itself:
 
 ```sh
 flatpak-builder --user --force-clean --install-deps-from=flathub --repo=repo flatpak_app \
@@ -165,7 +165,8 @@ flatpak build-bundle repo ampghost.flatpak io.github.janick_foundry.AmpGhost \
 ```
 
 After changing `Cargo.lock`, regenerate the offline crate sources with
-`build-aux/flatpak/update-cargo-sources.sh`.
+`build-aux/flatpak/update-cargo-sources.sh`. To move to the current stable Rust, run
+`python3 build-aux/rust-toolchain.py update`.
 
 The repository also contains `ampghost-cli`, a diagnostic command line tool
 (`cargo run -p ampghost-cli -- --help`).

@@ -4,11 +4,12 @@ AmpGhost is a GTK 4 / libadwaita editor for BOSS Katana MK II guitar amps. It ta
 
 ## Commands
 
-- `./check.sh` decides whether a change is done. Run it before you say you are finished. It runs `cargo fmt --check`, clippy with `-D warnings` (default features, then `--features dev`), the build, `cargo deny check`, the tests and the project checks listed under Hard rules. It needs `rg`, `cargo-deny` and `python3`.
+- `./check.sh` decides whether a change is done. Run it before you say you are finished. It runs `cargo fmt --check`, clippy with `-D warnings` (default features, then `--features dev`), the build, `cargo deny check`, the tests and the project checks listed under Hard rules. It needs `rustup`, `rg`, `cargo-deny` and `python3`.
 - `./run-dev.sh` starts the GUI as a development build and copies everything it prints to `target/ampghost-dev.log`; read that file after the owner has tried something in the window. The `dev` feature it turns on switches the app id and the data directory to `io.github.janick_foundry.AmpGhost.Devel`, so a development build keeps its presets and backups apart from a release build.
 - `cargo run -p ampghost-cli -- --help` lists the diagnostic commands (`detect`, `read-temp`, `param-list`, `tsl-import --dry-run` and others). `--data-dir <DIR>` points it at a scratch data directory.
 - One test: `cargo test -p ampghost-protocol --test sysex <name>` or `cargo test -p ampghost-store --test formats <name>`.
 - After any change to `Cargo.lock`, run `build-aux/flatpak/update-cargo-sources.sh`. The last step of `check.sh` compares the two.
+- `rust-toolchain.toml` names the one Rust version that development, CI and the release build use; rustup installs it together with clippy, rustfmt, rust-analyzer and the standard library sources. Do not edit the file or the version anywhere by hand: `python3 build-aux/rust-toolchain.py update` moves the file to the current stable release and rewrites what follows from it, the minimum in `Cargo.toml` and the compiler archives in the Flatpak manifest. The first step of `check.sh` checks that they agree and that the running `rustc` is that version.
 
 ## Hard rules
 

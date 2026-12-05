@@ -4,6 +4,9 @@ cd "$(dirname "$0")"
 
 step() { printf '\n==> %s\n' "$*"; }
 
+step "one Rust toolchain"
+python3 build-aux/rust-toolchain.py check
+
 step "cargo fmt --check"
 cargo fmt --all --check
 
