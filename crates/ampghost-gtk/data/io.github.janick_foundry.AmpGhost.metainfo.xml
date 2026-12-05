@@ -40,6 +40,18 @@
   </recommends>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.4.0" date="2026-12-05">
+      <description>
+        <p>AmpGhost 0.4 comes with a brand-new preset library, rebuilt from the ground up.</p>
+        <ul>
+          <li>A new presets panel: every preset has its own menu, and you can add a note to remember what a sound is for</li>
+          <li>One name per preset, the way BOSS TONE STUDIO does it: the name you give a preset is the patch name that goes to the amp with the sound</li>
+          <li>Try before you keep: play any patch from a .tsl liveset on your amp, and get your previous sound back if it is not the one</li>
+          <li>Bring in a whole liveset at once instead of patch by patch</li>
+        </ul>
+        <p>Your presets are converted automatically the first time you start 0.4; AmpGhost 0.3.0 cannot open them afterwards. Presets, import and export now need a connected amp.</p>
+      </description>
+    </release>
     <release version="0.3.0" date="2026-12-01">
       <description>
         <ul>
