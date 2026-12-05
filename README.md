@@ -16,9 +16,12 @@ Control your BOSS Katana MK II amp from Linux
 </div>
 
 AmpGhost is a native app for controlling your BOSS Katana MK II amp from your favourite Linux
-desktop. It is written in Rust and built with GTK and libadwaita, so it is fast and smooth, looks at
-home on GNOME and runs on other Linux desktops too. Just plug and play: AmpGhost finds the amp on
-its own and reconnects whenever you unplug it and plug it back in. Check
+desktop. The official editor, BOSS Tone Studio, has no Linux version, and with AmpGhost you need
+neither Wine nor a Windows machine.
+
+AmpGhost is written in Rust and built with GTK and libadwaita, so it is fast and smooth, looks at
+home on GNOME and runs on other Linux desktops too. Just plug and play: it finds the amp on its own
+and reconnects whenever you unplug it and plug it back in. Check
 [which models it supports](#supported-hardware) before you install it.
 
 ## Features
@@ -40,17 +43,19 @@ its own and reconnects whenever you unplug it and plug it back in. Check
 - Keyboard shortcuts for the common actions
 - Tested on my own Katana 50 MK II before every release
 
+<img src="docs/screenshots/import-preset.png" alt="Importing a liveset: pick one of its patches, try it on the amp, then save it or all of them as presets">
+
 ## Supported hardware
 
-| Model | Supported | Tested on a real amp |
+| Model | Supported | Real amp |
 | --- | --- | --- |
-| Katana 50 MK II | Yes | Yes |
-| Katana HEAD MK II | Yes | Yes |
-| Katana 100 MK II | No | Not yet, [can you help?](https://github.com/janick-foundry/ampghost/issues/new) |
-| Katana 100/212 MK II | No | Not yet, [can you help?](https://github.com/janick-foundry/ampghost/issues/new) |
-| Katana 50 MK II EX | No | Not yet, [can you help?](https://github.com/janick-foundry/ampghost/issues/new) |
-| Katana Artist MK II | No | Not yet, [can you help?](https://github.com/janick-foundry/ampghost/issues/new) |
-| Katana Artist HEAD MK II | No | Not yet, [can you help?](https://github.com/janick-foundry/ampghost/issues/new) |
+| Katana 50 MK II | ✅ Yes | ✅ Tested |
+| Katana HEAD MK II | ✅ Yes | ✅ Tested |
+| Katana 100 MK II | ❌ No | ❔ Not tested yet, [can you help?](https://github.com/janick-foundry/ampghost/issues/new) |
+| Katana 100/212 MK II | ❌ No | ❔ Not tested yet, [can you help?](https://github.com/janick-foundry/ampghost/issues/new) |
+| Katana 50 MK II EX | ❌ No | ❔ Not tested yet, [can you help?](https://github.com/janick-foundry/ampghost/issues/new) |
+| Katana Artist MK II | ❌ No | ❔ Not tested yet, [can you help?](https://github.com/janick-foundry/ampghost/issues/new) |
+| Katana Artist HEAD MK II | ❌ No | ❔ Not tested yet, [can you help?](https://github.com/janick-foundry/ampghost/issues/new) |
 
 AmpGhost writes nothing to a model that nobody has tried on a real amp yet. If you own one of
 them, [open an issue](https://github.com/janick-foundry/ampghost/issues/new) and say which model
