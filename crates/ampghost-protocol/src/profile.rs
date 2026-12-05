@@ -241,6 +241,34 @@ const MK2_AMP_DERIVED: [Span; 2] = [
     Span::between(PatchOffset::new(0x06, 0x50), PatchOffset::new(0x06, 0x61)),
 ];
 
+const MK2_CURRENT_CHANNEL: Address = Address::from_parts(0x00, 0x01, 0x00, 0x00);
+const MK2_CURRENT_CHANNEL_SIZE: Size = Size::from_parts(0x00, 0x00, 0x00, 0x02);
+const MK2_PROGRAM_CHANGE_MAP: Address = Address::from_parts(0x00, 0x02, 0x00, 0x0C);
+const MK2_PROGRAM_CHANGE_MAP_SIZE: Size = Size::from_parts(0x00, 0x00, 0x00, 0x09);
+const MK2_EDITOR_MODE: Address = Address::from_parts(0x7F, 0x00, 0x00, 0x01);
+const MK2_PATCH_WRITE: Address = Address::from_parts(0x7F, 0x00, 0x01, 0x04);
+const MK2_CHAIN_PATTERN: PatchOffset = PatchOffset::new(0x06, 0x20);
+const MK2_STORED_PATCH_SLOTS: u8 = 9;
+const MK2_STORED_PATCH_PAGE: u8 = 0x10;
+const MK2_BACKUP_READ_CHUNK: u32 = 128;
+
+const MK2_VERIFY_RULES: VerifyRules = VerifyRules {
+    amp_derived: &MK2_AMP_DERIVED,
+    linked_types: &MK2_LINKED,
+};
+
+const MK2_STORE_COMPARE: VerifyRules = VerifyRules {
+    amp_derived: &MK2_STORED_STATUS,
+    linked_types: &[],
+};
+
+const MK2_WRITE_ORDER: WriteOrder = WriteOrder {
+    type_selects: Span::between(PatchOffset::new(0x06, 0x24), PatchOffset::new(0x06, 0x3D)),
+    late_page: 0x06,
+    effect_chain: Span::between(PatchOffset::new(0x06, 0x00), PatchOffset::new(0x06, 0x13)),
+    max_packet: 128,
+};
+
 const MK2_CHAIN_PATTERNS: [[u8; 5]; 7] = [
     [15, 2, 5, 6, 7],
     [15, 5, 2, 6, 7],
@@ -284,7 +312,21 @@ const MK2_50_CHANNEL_ROWS: [ChannelRow; 5] = [
     },
 ];
 
-const MK2_HEAD_CHANNEL_ROWS: [ChannelRow; 9] = [
+const MK2_EIGHT_CHANNELS: [Channel; 9] = [
+    Channel::Panel,
+    Channel::A1,
+    Channel::A2,
+    Channel::A3,
+    Channel::A4,
+    Channel::B1,
+    Channel::B2,
+    Channel::B3,
+    Channel::B4,
+];
+
+const MK2_EIGHT_CHANNEL_STORED_ROWS: [u8; 9] = [0, 1, 2, 3, 4, 5, 6, 7, 8];
+
+const MK2_EIGHT_CHANNEL_ROWS: [ChannelRow; 9] = [
     ChannelRow {
         channel: Channel::Panel,
         row: 0,
@@ -346,12 +388,12 @@ pub static KATANA_50_MK2: DeviceProfile = DeviceProfile {
     format: &MK2_FORMAT,
     sysex: MK2_SYSEX,
     identity_signature: [0x41, 0x33, 0x03, 0x00, 0x00, 0x05, 0x00, 0x00, 0x00],
-    current_channel: Address::from_parts(0x00, 0x01, 0x00, 0x00),
-    current_channel_size: Size::from_parts(0x00, 0x00, 0x00, 0x02),
-    program_change_map: Address::from_parts(0x00, 0x02, 0x00, 0x0C),
-    program_change_map_size: Size::from_parts(0x00, 0x00, 0x00, 0x09),
-    editor_mode: Address::from_parts(0x7F, 0x00, 0x00, 0x01),
-    patch_write: Address::from_parts(0x7F, 0x00, 0x01, 0x04),
+    current_channel: MK2_CURRENT_CHANNEL,
+    current_channel_size: MK2_CURRENT_CHANNEL_SIZE,
+    program_change_map: MK2_PROGRAM_CHANGE_MAP,
+    program_change_map_size: MK2_PROGRAM_CHANGE_MAP_SIZE,
+    editor_mode: MK2_EDITOR_MODE,
+    patch_write: MK2_PATCH_WRITE,
     channels: &[
         Channel::Panel,
         Channel::A1,
@@ -360,27 +402,16 @@ pub static KATANA_50_MK2: DeviceProfile = DeviceProfile {
         Channel::B2,
     ],
     channel_rows: &MK2_50_CHANNEL_ROWS,
-    verify_rules: VerifyRules {
-        amp_derived: &MK2_AMP_DERIVED,
-        linked_types: &MK2_LINKED,
-    },
-    store_compare: VerifyRules {
-        amp_derived: &MK2_STORED_STATUS,
-        linked_types: &[],
-    },
-    write_order: WriteOrder {
-        type_selects: Span::between(PatchOffset::new(0x06, 0x24), PatchOffset::new(0x06, 0x3D)),
-        late_page: 0x06,
-        effect_chain: Span::between(PatchOffset::new(0x06, 0x00), PatchOffset::new(0x06, 0x13)),
-        max_packet: 128,
-    },
-    chain_pattern: PatchOffset::new(0x06, 0x20),
+    verify_rules: MK2_VERIFY_RULES,
+    store_compare: MK2_STORE_COMPARE,
+    write_order: MK2_WRITE_ORDER,
+    chain_pattern: MK2_CHAIN_PATTERN,
     chain_patterns: &MK2_CHAIN_PATTERNS,
     backup: BackupLayout {
         stored_patch_rows: &[0, 1, 2, 5, 6],
-        stored_patch_slots: 9,
-        stored_patch_page: 0x10,
-        read_chunk: 128,
+        stored_patch_slots: MK2_STORED_PATCH_SLOTS,
+        stored_patch_page: MK2_STORED_PATCH_PAGE,
+        read_chunk: MK2_BACKUP_READ_CHUNK,
     },
 };
 
@@ -389,45 +420,24 @@ pub static KATANA_HEAD_MK2: DeviceProfile = DeviceProfile {
     format: &MK2_FORMAT,
     sysex: MK2_SYSEX,
     identity_signature: [0x41, 0x33, 0x03, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00],
-    current_channel: Address::from_parts(0x00, 0x01, 0x00, 0x00),
-    current_channel_size: Size::from_parts(0x00, 0x00, 0x00, 0x02),
-    program_change_map: Address::from_parts(0x00, 0x02, 0x00, 0x0C),
-    program_change_map_size: Size::from_parts(0x00, 0x00, 0x00, 0x09),
-    editor_mode: Address::from_parts(0x7F, 0x00, 0x00, 0x01),
-    patch_write: Address::from_parts(0x7F, 0x00, 0x01, 0x04),
-    channels: &[
-        Channel::Panel,
-        Channel::A1,
-        Channel::A2,
-        Channel::A3,
-        Channel::A4,
-        Channel::B1,
-        Channel::B2,
-        Channel::B3,
-        Channel::B4,
-    ],
-    channel_rows: &MK2_HEAD_CHANNEL_ROWS,
-    verify_rules: VerifyRules {
-        amp_derived: &MK2_AMP_DERIVED,
-        linked_types: &MK2_LINKED,
-    },
-    store_compare: VerifyRules {
-        amp_derived: &MK2_STORED_STATUS,
-        linked_types: &[],
-    },
-    write_order: WriteOrder {
-        type_selects: Span::between(PatchOffset::new(0x06, 0x24), PatchOffset::new(0x06, 0x3D)),
-        late_page: 0x06,
-        effect_chain: Span::between(PatchOffset::new(0x06, 0x00), PatchOffset::new(0x06, 0x13)),
-        max_packet: 128,
-    },
-    chain_pattern: PatchOffset::new(0x06, 0x20),
+    current_channel: MK2_CURRENT_CHANNEL,
+    current_channel_size: MK2_CURRENT_CHANNEL_SIZE,
+    program_change_map: MK2_PROGRAM_CHANGE_MAP,
+    program_change_map_size: MK2_PROGRAM_CHANGE_MAP_SIZE,
+    editor_mode: MK2_EDITOR_MODE,
+    patch_write: MK2_PATCH_WRITE,
+    channels: &MK2_EIGHT_CHANNELS,
+    channel_rows: &MK2_EIGHT_CHANNEL_ROWS,
+    verify_rules: MK2_VERIFY_RULES,
+    store_compare: MK2_STORE_COMPARE,
+    write_order: MK2_WRITE_ORDER,
+    chain_pattern: MK2_CHAIN_PATTERN,
     chain_patterns: &MK2_CHAIN_PATTERNS,
     backup: BackupLayout {
-        stored_patch_rows: &[0, 1, 2, 3, 4, 5, 6, 7, 8],
-        stored_patch_slots: 9,
-        stored_patch_page: 0x10,
-        read_chunk: 128,
+        stored_patch_rows: &MK2_EIGHT_CHANNEL_STORED_ROWS,
+        stored_patch_slots: MK2_STORED_PATCH_SLOTS,
+        stored_patch_page: MK2_STORED_PATCH_PAGE,
+        read_chunk: MK2_BACKUP_READ_CHUNK,
     },
 };
 
