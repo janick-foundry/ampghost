@@ -28,6 +28,7 @@ use crate::report;
 
 mod chain;
 mod detail;
+mod layout;
 mod model;
 mod sidebar;
 mod status;
@@ -36,6 +37,7 @@ mod transfer;
 
 use chain::{Card, build_blocks_row, chain_picker};
 use detail::{build_detail, build_editor};
+use layout::Layout;
 use model::{Held, Model, Trial, editable_differs, writable};
 use sidebar::{build_sidebar, build_split};
 use status::{build_channels, build_header, build_shared_banner};
@@ -78,6 +80,7 @@ pub struct Ui {
     preset_filter: gtk::CustomFilter,
     preset_menu: gio::Menu,
     sidebar: gtk::Box,
+    settings: Option<gio::Settings>,
     engine: RefCell<Option<EngineHandle>>,
     model: RefCell<Model>,
     jobs: RefCell<Jobs>,
@@ -257,11 +260,14 @@ impl Ui {
         let split = build_split(&library.root, &header, &banner, &stack, &content_toggle);
         let toasts = adw::ToastOverlay::new();
         toasts.set_child(Some(&split));
+        let settings = layout::settings();
+        let layout = Layout::load(settings.as_ref());
         let window = adw::ApplicationWindow::builder()
             .application(app)
             .title(tr("AmpGhost"))
-            .default_width(1920)
-            .default_height(1080)
+            .default_width(layout.width)
+            .default_height(layout.height)
+            .maximized(layout.maximized)
             .width_request(WINDOW_MIN_WIDTH)
             .height_request(WINDOW_MIN_HEIGHT)
             .content(&toasts)
@@ -289,7 +295,7 @@ impl Ui {
             stack,
             split: split.clone(),
             content_toggle,
-            sidebar_restore: Cell::new(false),
+            sidebar_restore: Cell::new(layout.library_open),
             status_page,
             retry_button,
             chain_box,
@@ -306,9 +312,10 @@ impl Ui {
             preset_filter: library.filter,
             preset_menu: library.menu,
             sidebar: library.root,
+            settings,
             engine: RefCell::new(Some(engine)),
             model: RefCell::new(Model {
-                selected: "amp",
+                selected: layout.selected_block,
                 ..Model::default()
             }),
             jobs: RefCell::new(Jobs::default()),
@@ -333,6 +340,7 @@ impl Ui {
     }
 
     fn on_close_request(&self) -> glib::Propagation {
+        self.remember_layout();
         if !self.pending.borrow().is_empty() || self.is_busy() {
             self.closing.set(true);
             self.flush_writes_now();

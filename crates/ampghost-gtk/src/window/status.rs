@@ -34,6 +34,7 @@ pub(super) fn build_header() -> Header {
         .transition_type(gtk::RevealerTransitionType::Crossfade)
         .transition_duration(TOGGLE_FADE)
         .child(&sidebar_button)
+        .visible(false)
         .build();
     header.pack_start(&reveal);
     let menu_button = gtk::MenuButton::builder()

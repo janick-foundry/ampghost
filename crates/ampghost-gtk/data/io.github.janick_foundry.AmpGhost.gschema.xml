@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist>
+  <schema id="io.github.janick_foundry.AmpGhost" path="/io/github/janick_foundry/AmpGhost/">
+    <key name="window-width" type="i">
+      <default>1920</default>
+      <summary>Window width</summary>
+    </key>
+    <key name="window-height" type="i">
+      <default>1080</default>
+      <summary>Window height</summary>
+    </key>
+    <key name="window-maximized" type="b">
+      <default>false</default>
+      <summary>Window maximized</summary>
+    </key>
+    <key name="library-open" type="b">
+      <default>false</default>
+      <summary>Preset panel open</summary>
+    </key>
+    <key name="selected-block" type="s">
+      <default>"amp"</default>
+      <summary>Block selected in the signal chain</summary>
+    </key>
+  </schema>
+</schemalist>

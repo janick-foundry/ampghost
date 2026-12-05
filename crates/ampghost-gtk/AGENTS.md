@@ -10,6 +10,7 @@ These add to the `AGENTS.md` in the repository root.
 - An event changes the model, then `refresh_all()` redraws from it. A refresh function can run any number of times with the same result.
 - `model.image` is the sound last read back from the amp. `model.baseline` is the state counted as saved; "Edited" means the two differ in editable bytes or an edit is still unsent. `set_clean_image` replaces both. `set_image` replaces the image and sets the baseline only when there is none.
 - The parameter rows are generated from the parameter table (`src/blocks.rs`, `src/params_view.rs`); an edit leaves through `edit_param` in `src/window/detail.rs`.
+- The window remembers its size, maximisation, whether the preset panel is open and the selected block in GSettings: the schema is `data/io.github.janick_foundry.AmpGhost.gschema.xml`, the code `src/window/layout.rs`. They are read once when the window is built and written in `on_close_request`, which every way of closing passes. A new key goes into the schema, `KEYS` and `Layout`. Without the schema, or with one that lacks a key, the window starts from the defaults in `Layout` instead of failing.
 - A parameter edit moves through three places: `pending` (staged; slider movement is held back for 500 ms), `in_flight` (sent, not yet verified), `model.image` (verified). One write is in flight at a time.
 
 ## Rules

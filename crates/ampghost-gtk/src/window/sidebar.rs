@@ -41,6 +41,7 @@ pub(super) fn build_split(
         .content(&content_pane)
         .min_sidebar_width(240.0)
         .show_sidebar(false)
+        .enable_show_gesture(false)
         .build();
     let toggles = [
         Some(sidebar_toggle),
