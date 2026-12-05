@@ -27,9 +27,10 @@ patch from your computer, keep a library of local presets and back up the amp.
   A1–A4 and B1–B4 on the Katana HEAD MK II
 - Save the current sound to an amp channel the way BOSS TONE STUDIO does; the previous
   sound is backed up first and the result is verified by reading the channel back
-- Keep local presets: save the current sound, apply, update and delete presets
-- Import presets from BOSS TONE STUDIO `.tsl` livesets, as local presets or straight to the amp,
-  and export local presets to `.tsl`
+- Keep local presets, each with an optional note: save the current sound, apply, edit and delete
+  presets
+- Import presets from BOSS TONE STUDIO `.tsl` livesets, one patch or the whole liveset, try a
+  patch on the amp before you keep it, and export local presets to `.tsl`
 - Back up the whole amp (system settings and stored channels) to a BOSS TONE STUDIO `.alb` file
 - Automatic backup of the temporary patch before a preset, an imported tone or a reloaded channel
   replaces it
@@ -87,7 +88,8 @@ over the current one:
 flatpak install --user --reinstall ampghost-<version>-x86_64.flatpak
 ```
 
-Your presets and backups are kept.
+Your presets and backups are kept. Presets saved by 0.3.0 or older are converted the first time a
+newer version starts, and an older version cannot read them afterwards.
 
 ## Uninstall
 
@@ -117,13 +119,15 @@ Choose **Import Presets (.tsl)…** in the main menu and open a file. If the liv
 patches, pick one from the list. AmpGhost shows what it found, for example blocks that are missing
 in older files and get filled with factory defaults, and then offers:
 
-- **Save as Local Preset**: keeps the patch on your computer under a name you choose.
-- **Send to Temp**: backs up the amp's temporary patch and then loads the imported patch into it.
-  Your amp channels are not changed.
+- **Save**: keeps the chosen patch as a preset on your computer. You can change its patch name
+  and add a note first.
+- **Save All**: keeps every patch of the liveset as a preset in one step.
+- **Try on Amp**: backs up the amp's current sound and plays the chosen patch on the amp.
+  **Cancel** puts the earlier sound back. Your amp channels are not changed.
 
-Patches are imported one at a time. AmpGhost only accepts livesets made for the Katana MK II; a
-file for the Katana 50 MK III, or a patch with values outside the official ranges, is refused with
-an error.
+When a preset of the same name already exists, AmpGhost asks what to do with it. AmpGhost only
+accepts livesets made for the Katana MK II; a file for the Katana 50 MK III, or a patch with
+values outside the official ranges, is refused with an error.
 
 ### Export
 
