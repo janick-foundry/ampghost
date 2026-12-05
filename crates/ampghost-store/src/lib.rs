@@ -1,6 +1,7 @@
 mod alb;
 mod blocks;
 mod error;
+mod migration;
 mod ordered;
 mod preset;
 mod storage;
@@ -12,9 +13,10 @@ pub use alb::{
 };
 pub use blocks::{BlockImport, NamedBlock, blocks_to_image, default_block, image_to_blocks};
 pub use error::StoreError;
+pub use migration::migrate_preset;
 pub use preset::{
     PRESET_FORMAT, PRESET_VERSION, Preset, PresetSummary, decode_preset, encode_preset,
-    read_preset_summary,
+    preset_version, read_preset_summary,
 };
 pub use storage::{PresetStorage, preset_key, validate_key};
 pub use syx::{decode_syx, encode_syx};

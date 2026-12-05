@@ -208,16 +208,11 @@ impl Ui {
         self.refresh_sensitivity();
     }
 
-    pub(super) fn on_preset_edited(&self, previous: &str, key: String, replaced: bool) {
-        {
+    pub(super) fn on_preset_edited(&self, replaced: bool) {
+        if replaced {
             let mut model = self.model.borrow_mut();
-            if replaced {
-                let image = model.image.clone();
-                model.baseline = image;
-            }
-            if model.menu_preset.as_deref() == Some(previous) {
-                model.menu_preset = Some(key);
-            }
+            let image = model.image.clone();
+            model.baseline = image;
         }
         self.toast(&tr("Preset saved"));
         self.send(Command::ListPresets, Job::ListPresets);
@@ -284,11 +279,7 @@ impl Ui {
                 if edit.replace_sound {
                     ui.flush_writes_now();
                 }
-                let name = edit
-                    .patch_name
-                    .clone()
-                    .filter(|patch| !patch.trim().is_empty())
-                    .unwrap_or_else(|| shown.clone());
+                let name = edit.name.clone().unwrap_or_else(|| shown.clone());
                 ui.send(Command::EditPreset(edit), Job::EditPreset(name));
             },
         );
@@ -365,7 +356,6 @@ impl Ui {
                 save_ui.model.borrow_mut().pending_switch = then_switch;
                 save_ui.send(
                     Command::SavePreset {
-                        patch_name: Some(name.clone()),
                         name,
                         note: note.clone(),
                         replace,

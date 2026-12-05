@@ -108,7 +108,6 @@ fn text_of(view: &gtk::TextView) -> String {
 struct EditForm {
     key: String,
     taken: Vec<String>,
-    name: String,
     original_patch: String,
     original_note: String,
     amp_ready: bool,
@@ -151,9 +150,8 @@ impl EditForm {
         }
         Some(PresetEdit {
             key: self.key.clone(),
-            name: self.name.clone(),
-            patch_name: (patch_changed || replace_sound).then_some(patch),
-            note: (note_changed || patch_changed).then_some(note),
+            name: patch_changed.then_some(patch),
+            note: note_changed.then_some(note),
             replace_sound,
         })
     }
@@ -252,11 +250,10 @@ pub fn edit_preset(
     let form = Rc::new(EditForm {
         key: preset.key.clone(),
         taken,
-        name: preset.name.clone(),
-        original_patch: preset.patch_name.trim_end().to_owned(),
+        original_patch: preset.name.trim_end().to_owned(),
         original_note: note.trim().to_owned(),
         amp_ready,
-        patch: patch_name_entry(preset.patch_name.trim_end(), true),
+        patch: patch_name_entry(preset.name.trim_end(), true),
         patch_hint: gtk::Label::builder()
             .xalign(0.0)
             .wrap(true)

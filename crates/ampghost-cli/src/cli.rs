@@ -56,12 +56,14 @@ pub enum Action {
         name: String,
     },
     PresetList,
+    PresetMigrate {
+        #[arg(long)]
+        yes: bool,
+    },
     PresetDerive {
         from: String,
         #[arg(long)]
         name: String,
-        #[arg(long, value_name = "TEXT")]
-        patch_name: Option<String>,
         #[arg(long = "set", value_name = "ID=VALUE")]
         sets: Vec<String>,
         #[arg(long)]

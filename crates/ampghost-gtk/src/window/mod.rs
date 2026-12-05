@@ -103,6 +103,7 @@ pub fn present(app: &adw::Application) -> Result<()> {
     let shutdown_ui = Rc::clone(&ui);
     app.connect_shutdown(move |_| shutdown_ui.stop_engine());
     ui.window.present();
+    ui.send(Command::MigratePresets, Job::MigratePresets);
     ui.send(Command::ListPresets, Job::ListPresets);
     ui.send(Command::Detect, Job::Detect);
     ui.refresh_all();
@@ -440,12 +441,7 @@ impl Ui {
             }
             Event::PresetsSaved { names } => self.on_batch_saved(job.as_ref(), names.len()),
             Event::PresetSaved { name, .. } => self.on_saved(job.as_ref(), &name),
-            Event::PresetEdited {
-                previous,
-                key,
-                replaced,
-                ..
-            } => self.on_preset_edited(&previous, key, replaced),
+            Event::PresetEdited { replaced, .. } => self.on_preset_edited(replaced),
             Event::PresetDeleted { key } => self.on_preset_deleted(&key),
             Event::PresetApplied { key, name, outcome } => {
                 self.set_clean_image(outcome.image);
@@ -463,6 +459,14 @@ impl Ui {
             Event::Presets(entries) => {
                 self.model.borrow_mut().presets = entries;
                 self.rebuild_presets();
+            }
+            Event::PresetsMigrated { migrated, failed } => tracing::info!(
+                migrated = migrated.len(),
+                failed = failed.len(),
+                "presets migrated"
+            ),
+            Event::OutdatedPresets(outdated) => {
+                tracing::debug!(count = outdated.len(), "outdated presets listed");
             }
             Event::Backups(keys) => tracing::debug!(count = keys.len(), "backups listed"),
             Event::Failed(error) => self.on_failed(job, &error),

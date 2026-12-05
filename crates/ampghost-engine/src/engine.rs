@@ -10,15 +10,17 @@ use ampghost_protocol::{
     ProtocolError, verify,
 };
 use ampghost_store::{
-    FullBackup, LiveSetPatch, NamedBlock, Preset, PresetStorage, StoreError, TSL_MAX_PATCHES,
-    blocks_to_image, decode_preset, decode_syx, encode_preset, encode_syx, encode_tsl,
-    image_to_blocks, preset_key, read_preset_summary, validate_key,
+    FullBackup, LiveSetPatch, NamedBlock, PRESET_VERSION, Preset, PresetStorage, StoreError,
+    TSL_MAX_PATCHES, blocks_to_image, decode_preset, decode_syx, encode_preset, encode_syx,
+    encode_tsl, image_to_blocks, migrate_preset, preset_key, preset_version, read_preset_summary,
+    validate_key,
 };
 
 use crate::clock::Clock;
 use crate::command::{
-    ChainOutcome, Command, DetectReport, Event, ImportedPreset, ParamWrite, PendingStore,
-    PresetEdit, PresetEntry, Stage, StoreReport, StoredCheck, SwitchOutcome, WriteOutcome,
+    ChainOutcome, Command, DetectReport, Event, ImportedPreset, OutdatedPreset, ParamWrite,
+    PendingStore, PresetEdit, PresetEntry, Stage, StoreReport, StoredCheck, SwitchOutcome,
+    WriteOutcome,
 };
 use crate::error::EngineError;
 use crate::session::Session;
@@ -271,10 +273,9 @@ impl Engine {
             } => self.restore_channel(channel, backup, &stamp, sink),
             Command::SavePreset {
                 name,
-                patch_name,
                 note,
                 replace,
-            } => self.save_preset(name, patch_name.as_deref(), note, replace),
+            } => self.save_preset(name, note, replace),
             Command::SaveImportedPreset {
                 name,
                 image,
@@ -291,6 +292,8 @@ impl Engine {
                 Ok(Event::PresetDeleted { key })
             }
             Command::ListPresets => self.list_presets().map(Event::Presets),
+            Command::FindOutdatedPresets => self.outdated_presets().map(Event::OutdatedPresets),
+            Command::MigratePresets => self.migrate_presets(),
             Command::ListBackups => Ok(Event::Backups(self.backups.list()?)),
             Command::Shutdown => {
                 self.release_amp();
@@ -467,46 +470,81 @@ impl Engine {
         })
     }
 
+    fn preset_text(&self, key: &str) -> Result<String, EngineError> {
+        String::from_utf8(self.presets.read(key)?).map_err(|_| EngineError::PresetEncoding)
+    }
+
     fn list_presets(&self) -> Result<Vec<PresetEntry>, EngineError> {
         let mut entries = Vec::new();
         for key in self.presets.list()? {
             let summary = self
-                .presets
-                .read(&key)
-                .ok()
-                .and_then(|bytes| String::from_utf8(bytes).ok())
-                .and_then(|text| read_preset_summary(&text).ok());
-            let entry = if let Some(summary) = summary {
-                PresetEntry {
-                    note: summary.shown_note(),
+                .preset_text(&key)
+                .and_then(|text| Ok(read_preset_summary(&text)?));
+            match summary {
+                Ok(summary) => entries.push(PresetEntry {
                     key,
                     name: summary.name,
                     model: summary.model,
                     created: summary.created,
-                    patch_name: summary.patch_name,
-                }
-            } else {
-                tracing::warn!(%key, "unreadable preset file");
-                PresetEntry {
-                    name: key.trim_end_matches(".json").to_owned(),
-                    key,
-                    model: String::new(),
-                    created: String::new(),
-                    patch_name: String::new(),
-                    note: None,
-                }
-            };
-            entries.push(entry);
-        }
-        entries.sort_by_key(|entry| {
-            let shown = entry.patch_name.trim_end();
-            if shown.is_empty() {
-                entry.name.to_lowercase()
-            } else {
-                shown.to_lowercase()
+                    note: summary.note,
+                }),
+                Err(error) => tracing::warn!(
+                    %key,
+                    error = &error as &dyn std::error::Error,
+                    "preset file left out"
+                ),
             }
-        });
+        }
+        entries.sort_by_key(|entry| entry.name.to_lowercase());
         Ok(entries)
+    }
+
+    fn outdated_presets(&self) -> Result<Vec<OutdatedPreset>, EngineError> {
+        let mut outdated = Vec::new();
+        for key in self.presets.list()? {
+            let version = self
+                .preset_text(&key)
+                .and_then(|text| Ok(preset_version(&text)?));
+            match version {
+                Ok(PRESET_VERSION) => {}
+                Ok(version) => outdated.push(OutdatedPreset { key, version }),
+                Err(error) => tracing::debug!(
+                    %key,
+                    error = &error as &dyn std::error::Error,
+                    "not a preset file"
+                ),
+            }
+        }
+        Ok(outdated)
+    }
+
+    fn migrate_presets(&mut self) -> Result<Event, EngineError> {
+        let mut migrated = Vec::new();
+        let mut failed = Vec::new();
+        for OutdatedPreset { key, version } in self.outdated_presets()? {
+            match self.migrate_preset_file(&key) {
+                Ok(()) => {
+                    tracing::info!(%key, from = version, to = PRESET_VERSION, "preset migrated");
+                    migrated.push(key);
+                }
+                Err(error) => {
+                    tracing::warn!(
+                        %key,
+                        version,
+                        error = &error as &dyn std::error::Error,
+                        "preset not migrated"
+                    );
+                    failed.push(key);
+                }
+            }
+        }
+        Ok(Event::PresetsMigrated { migrated, failed })
+    }
+
+    fn migrate_preset_file(&mut self, key: &str) -> Result<(), EngineError> {
+        let migrated = migrate_preset(&self.preset_text(key)?)?;
+        self.presets.write(key, migrated.as_bytes())?;
+        Ok(())
     }
 
     fn backup_temp(&mut self, key: String) -> Result<Event, EngineError> {
@@ -913,7 +951,6 @@ impl Engine {
     fn save_preset(
         &mut self,
         name: String,
-        patch_name: Option<&str>,
         note: Option<String>,
         replace: Option<String>,
     ) -> Result<Event, EngineError> {
@@ -923,10 +960,8 @@ impl Engine {
         let profile = session.profile()?;
         let mut image = session.read_temp()?;
         ampghost_params::conform_to_official(&mut image)?;
-        if let Some(patch_name) = patch_name {
-            image.set_name(patch_name)?;
-        }
-        let preset = Preset::new(name.clone(), profile.name, timestamp, image)?.with_note(note);
+        image.set_name(&name)?;
+        let preset = Preset::new(profile.name, timestamp, image).with_note(note);
         let text = encode_preset(&preset, profile.format)?;
         self.presets.write(&key, text.as_bytes())?;
         Ok(Event::PresetSaved { key, name })
@@ -941,12 +976,10 @@ impl Engine {
         if let Some(key) = replace {
             validate_key(&key)?;
             let kept = self
-                .presets
-                .read(&key)
+                .preset_text(&key)
                 .ok()
-                .and_then(|bytes| String::from_utf8(bytes).ok())
                 .and_then(|text| read_preset_summary(&text).ok())
-                .and_then(|summary| summary.shown_note());
+                .and_then(|summary| summary.note);
             return Ok((key, note.or(kept)));
         }
         let base = preset_key(name)?;
@@ -973,8 +1006,8 @@ impl Engine {
         let (key, note) = self.preset_target(&name, note, replace)?;
         let profile = self.connected_profile()?;
         ampghost_params::conform_to_official(&mut image)?;
-        let preset =
-            Preset::new(name.clone(), profile.name, self.clock.timestamp(), image)?.with_note(note);
+        image.set_name(&name)?;
+        let preset = Preset::new(profile.name, self.clock.timestamp(), image).with_note(note);
         let text = encode_preset(&preset, profile.format)?;
         self.presets.write(&key, text.as_bytes())?;
         Ok(Event::PresetSaved { key, name })
@@ -1009,11 +1042,9 @@ impl Engine {
         let mut patches = Vec::new();
         for key in keys {
             validate_key(key)?;
-            let text = String::from_utf8(self.presets.read(key)?)
-                .map_err(|_| EngineError::PresetEncoding)?;
-            let preset = decode_preset(&text, format)?;
+            let preset = decode_preset(&self.preset_text(key)?, format)?;
             patches.push(LiveSetPatch {
-                memo: preset.shown_note().unwrap_or_default(),
+                memo: preset.note.unwrap_or_default(),
                 blocks: image_to_blocks(&preset.image, format)?,
             });
         }
@@ -1026,21 +1057,16 @@ impl Engine {
 
     fn edit_preset(&mut self, edit: PresetEdit) -> Result<Event, EngineError> {
         let PresetEdit {
-            key: previous,
+            key,
             name,
-            patch_name,
             note,
             replace_sound,
         } = edit;
-        validate_key(&previous)?;
-        let text = String::from_utf8(self.presets.read(&previous)?)
-            .map_err(|_| EngineError::PresetEncoding)?;
-        let key = preset_key(&name)?;
-        if key != previous && self.presets.list()?.contains(&key) {
-            return Err(StoreError::AlreadyExists(key).into());
-        }
+        validate_key(&key)?;
+        let text = self.preset_text(&key)?;
         let profile = self.connected_profile()?;
         let existing = decode_preset(&text, profile.format)?;
+        let renamed = name.or_else(|| replace_sound.then(|| existing.name()));
         let (mut image, model) = if replace_sound {
             let session = self.session()?;
             let profile = session.profile()?;
@@ -1050,20 +1076,16 @@ impl Engine {
         } else {
             (existing.image, existing.model)
         };
-        if let Some(patch_name) = patch_name.as_deref() {
-            image.set_name(patch_name)?;
+        if let Some(renamed) = renamed.as_deref() {
+            image.set_name(renamed)?;
         }
         let note = note.or(existing.note);
-        let preset =
-            Preset::new(name.clone(), model, existing.created, image)?.with_note(note.clone());
+        let preset = Preset::new(model, existing.created, image).with_note(note);
         let text = encode_preset(&preset, profile.format)?;
         self.presets.write(&key, text.as_bytes())?;
-        if key != previous {
-            self.presets.delete(&previous)?;
-        }
-        tracing::info!(%previous, %key, %name, ?patch_name, noted = note.is_some(), replace_sound, "preset edited");
+        let name = preset.name();
+        tracing::info!(%key, %name, noted = preset.note.is_some(), replace_sound, "preset edited");
         Ok(Event::PresetEdited {
-            previous,
             key,
             name,
             replaced: replace_sound,
@@ -1076,8 +1098,7 @@ impl Engine {
         sink: &mut dyn FnMut(Event),
     ) -> Result<Event, EngineError> {
         validate_key(&key)?;
-        let bytes = self.presets.read(&key)?;
-        let text = String::from_utf8(bytes).map_err(|_| EngineError::PresetEncoding)?;
+        let text = self.preset_text(&key)?;
         let session = self.session()?;
         let profile = session.profile()?;
         let preset = decode_preset(&text, profile.format)?;
@@ -1088,14 +1109,9 @@ impl Engine {
             tracing::warn!(model = %preset.model, "preset was saved for a different model");
         }
         let outcome = session.write_verified(&preset.image, None, sink)?;
-        let patch_name = preset.image.name().trim_end().to_owned();
         Ok(Event::PresetApplied {
             key,
-            name: if patch_name.is_empty() {
-                preset.name
-            } else {
-                patch_name
-            },
+            name: preset.name(),
             outcome,
         })
     }

@@ -1,3 +1,4 @@
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
@@ -11,7 +12,8 @@ use ampghost_midi::MidirBackend;
 use ampghost_params::Param;
 use ampghost_protocol::{DeviceProfile, MK2_FORMAT, PatchFormat, PatchImage};
 use ampghost_store::{
-    Preset, PresetStorage, decode_preset, decode_syx, encode_preset, encode_syx, preset_key,
+    PRESET_VERSION, Preset, PresetStorage, decode_preset, decode_syx, encode_preset, encode_syx,
+    preset_key,
 };
 use anyhow::{Context, Result, anyhow, bail};
 
@@ -41,7 +43,6 @@ pub fn run(args: Args) -> Result<()> {
     if let Action::PresetDerive {
         from,
         name,
-        patch_name,
         sets,
         replace,
     } = args.command
@@ -49,7 +50,6 @@ pub fn run(args: Args) -> Result<()> {
         let request = DeriveRequest {
             from,
             name,
-            patch_name,
             sets,
             replace,
         };
@@ -250,6 +250,7 @@ impl Driver {
                 Event::Presets(entries) => entries.iter().for_each(print_preset),
                 other => bail!("unexpected engine event {other:?}"),
             },
+            Action::PresetMigrate { yes } => self.migrate_presets(yes)?,
             Action::PresetDerive { .. } => bail!("preset-derive runs without the amp"),
             Action::SwitchChannel {
                 channel,
@@ -276,6 +277,38 @@ impl Driver {
                 }
             }
             other => self.execute_files(other)?,
+        }
+        Ok(())
+    }
+
+    fn migrate_presets(&mut self, yes: bool) -> Result<()> {
+        let outdated = match self.request(Command::FindOutdatedPresets)? {
+            Event::OutdatedPresets(outdated) => outdated,
+            other => bail!("unexpected engine event {other:?}"),
+        };
+        if outdated.is_empty() {
+            println!("every preset is in format version {PRESET_VERSION}");
+            return Ok(());
+        }
+        println!(
+            "{} preset(s) are not in format version {PRESET_VERSION}:",
+            outdated.len()
+        );
+        for preset in &outdated {
+            println!("{}\tversion {}", preset.key, preset.version);
+        }
+        if !yes && !confirmed(&format!("Migrate them to version {PRESET_VERSION}?"))? {
+            println!("nothing was changed");
+            return Ok(());
+        }
+        match self.request(Command::MigratePresets)? {
+            Event::PresetsMigrated { migrated, failed } => {
+                println!("migrated {} preset(s)", migrated.len());
+                if !failed.is_empty() {
+                    bail!("could not migrate {}", failed.join(", "));
+                }
+            }
+            other => bail!("unexpected engine event {other:?}"),
         }
         Ok(())
     }
@@ -385,7 +418,6 @@ impl Driver {
 struct DeriveRequest {
     from: String,
     name: String,
-    patch_name: Option<String>,
     sets: Vec<String>,
     replace: bool,
 }
@@ -416,26 +448,18 @@ fn derive_preset(mut presets: FileStorage, request: &DeriveRequest) -> Result<()
         });
     }
     let mut image = apply_param_writes(table, &base.image, &writes, FORMAT.linked_types)?;
-    if let Some(patch_name) = &request.patch_name {
-        image.set_name(patch_name)?;
-    }
+    image.set_name(&request.name)?;
     let key = preset_key(&request.name)?;
     if !request.replace && presets.list()?.contains(&key) {
         bail!("preset {key} already exists; pass --replace to overwrite it");
     }
     let changed = image.differing_offsets(&base.image).len();
-    let preset = Preset::new(
-        request.name.clone(),
-        base.model,
-        SystemClock.timestamp(),
-        image,
-    )?;
+    let preset = Preset::new(base.model, SystemClock.timestamp(), image);
     let encoded = encode_preset(&preset, FORMAT)?;
     presets.write(&key, encoded.as_bytes())?;
     println!(
-        "saved preset {:?} as {key} (patch name {:?}, {changed} byte(s) differ from {from_key})",
-        preset.name,
-        preset.image.name()
+        "saved preset {:?} as {key} ({changed} byte(s) differ from {from_key})",
+        preset.name()
     );
     Ok(())
 }
@@ -461,6 +485,19 @@ fn read_value(param: &Param, image: &PatchImage) -> Result<u16> {
     Ok(param.decode(&bytes)?)
 }
 
+fn confirmed(question: &str) -> Result<bool> {
+    print!("{question} [y/N] ");
+    std::io::stdout().flush().context("writing the question")?;
+    let mut answer = String::new();
+    std::io::stdin()
+        .read_line(&mut answer)
+        .context("reading the answer")?;
+    Ok(matches!(
+        answer.trim().to_ascii_lowercase().as_str(),
+        "y" | "yes"
+    ))
+}
+
 fn default_backup_key() -> String {
     let stamp = SystemClock.timestamp().replace(':', "-");
     format!("temp-{stamp}.syx")
@@ -471,7 +508,7 @@ fn print_preset(entry: &PresetEntry) {
     println!(
         "{}\t{}\t{}",
         entry.key,
-        entry.patch_name.trim_end(),
+        entry.name.trim_end(),
         note.unwrap_or_default()
     );
 }
@@ -479,7 +516,6 @@ fn print_preset(entry: &PresetEntry) {
 fn save_preset(name: String) -> Result<Command> {
     Ok(Command::SavePreset {
         replace: Some(key_for(&name)?),
-        patch_name: Some(name.clone()),
         name,
         note: None,
     })

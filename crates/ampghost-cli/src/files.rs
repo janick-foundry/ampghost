@@ -219,7 +219,7 @@ fn export_presets(
         );
         first.get_or_insert_with(|| preset.image.name().trim_end().to_owned());
         patches.push(LiveSetPatch {
-            memo: preset.shown_note().unwrap_or_default(),
+            memo: preset.note.clone().unwrap_or_default(),
             blocks: image_to_blocks(&preset.image, FORMAT)?,
         });
     }
@@ -323,17 +323,17 @@ fn import_presets(
             .set_name(&name)
             .with_context(|| format!("{name:?} cannot be the patch name"))?;
         let note = (!memo.is_empty()).then_some(memo);
-        let preset = Preset::new(name, TSL_DEVICE, SystemClock.timestamp(), image)?.with_note(note);
+        let preset = Preset::new(TSL_DEVICE, SystemClock.timestamp(), image).with_note(note);
         planned.push((key, preset));
     }
     for (key, preset) in planned {
         if dry_run {
-            println!("would save preset {:?} as {key}", preset.name);
+            println!("would save preset {:?} as {key}", preset.name());
             continue;
         }
         let encoded = encode_preset(&preset, FORMAT)?;
         presets.write(&key, encoded.as_bytes())?;
-        println!("saved preset {:?} as {key}", preset.name);
+        println!("saved preset {:?} as {key}", preset.name());
     }
     Ok(())
 }

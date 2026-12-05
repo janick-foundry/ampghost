@@ -4,11 +4,11 @@ use ampghost_protocol::PATCH_NAME_LEN;
 use crate::i18n::tr;
 
 pub fn shown_name(entry: &PresetEntry) -> String {
-    let patch = entry.patch_name.trim_end();
-    if patch.is_empty() {
+    let name = entry.name.trim_end();
+    if name.is_empty() {
         tr("(no name)")
     } else {
-        patch.to_owned()
+        name.to_owned()
     }
 }
 

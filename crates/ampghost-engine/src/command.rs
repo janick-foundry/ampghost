@@ -73,7 +73,6 @@ pub enum Command {
     },
     SavePreset {
         name: String,
-        patch_name: Option<String>,
         note: Option<String>,
         replace: Option<String>,
     },
@@ -96,6 +95,8 @@ pub enum Command {
         key: String,
     },
     ListPresets,
+    FindOutdatedPresets,
+    MigratePresets,
     ListBackups,
     Shutdown,
 }
@@ -199,8 +200,7 @@ pub struct ImportedPreset {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PresetEdit {
     pub key: String,
-    pub name: String,
-    pub patch_name: Option<String>,
+    pub name: Option<String>,
     pub note: Option<String>,
     pub replace_sound: bool,
 }
@@ -211,8 +211,13 @@ pub struct PresetEntry {
     pub name: String,
     pub model: String,
     pub created: String,
-    pub patch_name: String,
     pub note: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OutdatedPreset {
+    pub key: String,
+    pub version: u32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -317,7 +322,6 @@ pub enum Event {
         names: Vec<String>,
     },
     PresetEdited {
-        previous: String,
         key: String,
         name: String,
         replaced: bool,
@@ -331,6 +335,11 @@ pub enum Event {
         outcome: WriteOutcome,
     },
     Presets(Vec<PresetEntry>),
+    OutdatedPresets(Vec<OutdatedPreset>),
+    PresetsMigrated {
+        migrated: Vec<String>,
+        failed: Vec<String>,
+    },
     LivesetEncoded {
         text: String,
         patches: usize,

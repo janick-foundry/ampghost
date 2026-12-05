@@ -9,7 +9,9 @@ use ampghost_protocol::ProtocolError;
 pub enum StoreError {
     #[error("preset JSON is invalid")]
     Json(#[from] serde_json::Error),
-    #[error("unsupported preset format {format} version {version}")]
+    #[error(
+        "unsupported preset format {format} version {version}; presets from older versions need migrating"
+    )]
     Format { format: String, version: u32 },
     #[error("invalid hex byte {token:?}")]
     Hex {
@@ -61,6 +63,6 @@ pub enum StoreError {
     TooManyPatches(usize, usize),
     #[error("backup row count {0} does not match the expected {1}")]
     RowCount(usize, usize),
-    #[error("preset name must be 1 to 64 printable characters")]
+    #[error("preset name needs at least one letter or digit")]
     InvalidName,
 }

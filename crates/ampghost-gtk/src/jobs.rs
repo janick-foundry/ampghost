@@ -26,6 +26,7 @@ pub enum Job {
     ApplyPreset(String),
     PutBack,
     ListPresets,
+    MigratePresets,
     BackupAmp(PathBuf),
     SaveTone(String),
     SaveTones { skipped: usize, failed: usize },
@@ -41,7 +42,7 @@ pub enum Job {
 
 impl Job {
     pub fn shows_status(&self) -> bool {
-        !matches!(self, Self::ListPresets)
+        !matches!(self, Self::ListPresets | Self::MigratePresets)
     }
 
     pub fn status_text(&self) -> String {
@@ -81,7 +82,7 @@ impl Job {
             Self::RestoreChannel(channel) => {
                 trf("Restoring {channel}…", &[("channel", channel.label())])
             }
-            Self::ListPresets => String::new(),
+            Self::ListPresets | Self::MigratePresets => String::new(),
         }
     }
 }

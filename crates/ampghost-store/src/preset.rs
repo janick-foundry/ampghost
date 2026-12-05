@@ -4,13 +4,10 @@ use serde::{Deserialize, Serialize};
 use crate::error::StoreError;
 
 pub const PRESET_FORMAT: &str = "ampghost-preset";
-pub const PRESET_VERSION: u32 = 1;
-
-const NAME_LIMIT: usize = 64;
+pub const PRESET_VERSION: u32 = 2;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Preset {
-    pub name: String,
     pub model: String,
     pub created: String,
     pub image: PatchImage,
@@ -18,51 +15,31 @@ pub struct Preset {
 }
 
 impl Preset {
-    pub fn new(
-        name: impl Into<String>,
-        model: impl Into<String>,
-        created: impl Into<String>,
-        image: PatchImage,
-    ) -> Result<Self, StoreError> {
-        let name = name.into();
-        let valid = !name.trim().is_empty()
-            && name.chars().count() <= NAME_LIMIT
-            && name.chars().all(|character| !character.is_control());
-        if !valid {
-            return Err(StoreError::InvalidName);
-        }
-        Ok(Self {
-            name,
+    pub fn new(model: impl Into<String>, created: impl Into<String>, image: PatchImage) -> Self {
+        Self {
             model: model.into(),
             created: created.into(),
             image,
             note: None,
-        })
+        }
     }
 
     #[must_use]
     pub fn with_note(self, note: Option<String>) -> Self {
-        Self { note, ..self }
+        Self {
+            note: written_note(note),
+            ..self
+        }
     }
 
-    pub fn shown_note(&self) -> Option<String> {
-        shown_note(&self.name, &self.image.name(), self.note.as_deref())
+    pub fn name(&self) -> String {
+        self.image.name()
     }
 }
 
-impl PresetSummary {
-    pub fn shown_note(&self) -> Option<String> {
-        shown_note(&self.name, &self.patch_name, self.note.as_deref())
-    }
-}
-
-fn shown_note(name: &str, patch_name: &str, note: Option<&str>) -> Option<String> {
-    if let Some(note) = note {
-        let note = note.trim();
-        return (!note.is_empty()).then(|| note.to_owned());
-    }
-    let name = name.trim();
-    (!name.is_empty() && name != patch_name.trim_end()).then(|| name.to_owned())
+pub(crate) fn written_note(note: Option<String>) -> Option<String> {
+    note.map(|text| text.trim().to_owned())
+        .filter(|text| !text.is_empty())
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -70,8 +47,13 @@ pub struct PresetSummary {
     pub name: String,
     pub model: String,
     pub created: String,
-    pub patch_name: String,
     pub note: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct FileHeader {
+    format: String,
+    version: u32,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -79,11 +61,10 @@ struct PresetFile {
     format: String,
     version: u32,
     name: String,
-    model: String,
-    created: String,
-    patch_name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     note: Option<String>,
+    model: String,
+    created: String,
     base: String,
     data_bytes: usize,
     packets: Vec<PacketFile>,
@@ -93,6 +74,28 @@ struct PresetFile {
 struct PacketFile {
     address: String,
     data: String,
+}
+
+pub fn preset_version(text: &str) -> Result<u32, StoreError> {
+    let header: FileHeader = serde_json::from_str(text)?;
+    if header.format != PRESET_FORMAT {
+        return Err(StoreError::Format {
+            format: header.format,
+            version: header.version,
+        });
+    }
+    Ok(header.version)
+}
+
+fn read_file(text: &str) -> Result<PresetFile, StoreError> {
+    let version = preset_version(text)?;
+    if version != PRESET_VERSION {
+        return Err(StoreError::Format {
+            format: PRESET_FORMAT.to_owned(),
+            version,
+        });
+    }
+    Ok(serde_json::from_str(text)?)
 }
 
 pub fn encode_preset(preset: &Preset, format: &PatchFormat) -> Result<String, StoreError> {
@@ -109,11 +112,10 @@ pub fn encode_preset(preset: &Preset, format: &PatchFormat) -> Result<String, St
     let file = PresetFile {
         format: PRESET_FORMAT.to_owned(),
         version: PRESET_VERSION,
-        name: preset.name.clone(),
+        name: preset.name(),
+        note: written_note(preset.note.clone()),
         model: preset.model.clone(),
         created: preset.created.clone(),
-        patch_name: preset.image.name(),
-        note: preset.note.clone(),
         base: hex(&base.bytes()),
         data_bytes: preset.image.data().len(),
         packets,
@@ -122,13 +124,7 @@ pub fn encode_preset(preset: &Preset, format: &PatchFormat) -> Result<String, St
 }
 
 pub fn decode_preset(text: &str, format: &'static PatchFormat) -> Result<Preset, StoreError> {
-    let file: PresetFile = serde_json::from_str(text)?;
-    if file.format != PRESET_FORMAT || file.version != PRESET_VERSION {
-        return Err(StoreError::Format {
-            format: file.format,
-            version: file.version,
-        });
-    }
+    let file = read_file(text)?;
     let packets = file
         .packets
         .iter()
@@ -138,23 +134,16 @@ pub fn decode_preset(text: &str, format: &'static PatchFormat) -> Result<Preset,
         })
         .collect::<Result<Vec<_>, StoreError>>()?;
     let image = PatchImage::from_packets(&format.patch_layout, format.temp_patch, &packets)?;
-    Ok(Preset::new(file.name, file.model, file.created, image)?.with_note(file.note))
+    Ok(Preset::new(file.model, file.created, image).with_note(file.note))
 }
 
 pub fn read_preset_summary(text: &str) -> Result<PresetSummary, StoreError> {
-    let file: PresetFile = serde_json::from_str(text)?;
-    if file.format != PRESET_FORMAT || file.version != PRESET_VERSION {
-        return Err(StoreError::Format {
-            format: file.format,
-            version: file.version,
-        });
-    }
+    let file = read_file(text)?;
     Ok(PresetSummary {
         name: file.name,
         model: file.model,
         created: file.created,
-        patch_name: file.patch_name,
-        note: file.note,
+        note: written_note(file.note),
     })
 }
 
