@@ -31,6 +31,21 @@ A wrong write can overwrite sounds stored in the user's amp. These rules are sta
 - The delays in `crates/ampghost-engine/src/timings.rs` and the order of steps when storing to a channel come from behaviour seen on a real amp; for example, the amp silently drops a store command that follows a large read too closely. Do not shorten or reorder them on reasoning alone.
 - An agent cannot test against hardware. The owner has a Katana 50 MK II, the HEAD MK II was tested by an outside contributor, and no other model has a tester. Say plainly which parts of a change were verified only by reading code, and ask the owner to try anything that changes what is sent to the amp.
 
+## Releasing
+
+A release is one commit and one tag, both made by `python3 build-aux/release.py prepare`, and only when the owner asks for a release. Do not change the version, date a release or tag by hand.
+
+1. Offer to move to the current stable Rust first (`python3 build-aux/rust-toolchain.py update`, as its own commit).
+2. Write the release as the first `<release>` entry in `crates/ampghost-gtk/data/io.github.janick_foundry.AmpGhost.metainfo.xml`: the new version, any date, and the few most important changes for the user, in `<p>` and `<ul>` elements only. It is not a full list of changes. This is the only text written for a release; the GitHub release text is generated from it. Let the owner read it.
+3. Run `prepare` on `main` with nothing uncommitted except that entry. It refuses a version that is not above the newest tag. It sets the date of the entry to today, writes the version into `Cargo.toml` and `Cargo.lock`, runs `./check.sh`, commits "Release X.Y.Z", creates the tag `vX.Y.Z` and prints the GitHub release text. It does not push. When `./check.sh` fails it commits nothing and puts `Cargo.toml` and `Cargo.lock` back, so only the entry stays changed and `prepare` can be run again.
+4. When the owner says so, push with the command it printed, which sends the branch and the tag together or not at all. The tag starts the Flatpak workflow, which runs the Check workflow, builds the bundle and creates a draft GitHub release that only the owner can see.
+5. The owner installs the bundle from the draft and tries it on the amp. An agent cannot do this step.
+6. When the owner says so, publish it: `gh release edit vX.Y.Z --draft=false`. A published release cannot be changed any more.
+
+A candidate that fails is not repaired in place. Delete the draft with `gh release delete vX.Y.Z` (the tag stays), fix the cause on `main`, change the version of the entry to the next patch number and prepare again. A tag is never moved or deleted.
+
+The workflows refer to actions by commit, with the release in a trailing comment. Keep it that way when updating one.
+
 ## Architecture
 
 Dependencies point one way: the two front ends, `ampghost-gtk` and `ampghost-cli`, sit on `ampghost-engine`, which uses `ampghost-midi`, `ampghost-store` and `ampghost-params`; the last two build on `ampghost-protocol`. The front ends also use the lower crates directly.

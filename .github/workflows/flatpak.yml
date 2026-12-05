@@ -5,15 +5,14 @@ on:
     tags: ["v*"]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
-  cargo-sources:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - run: python3 build-aux/flatpak/check-cargo-sources.py
+  check:
+    uses: ./.github/workflows/check.yml
 
   flatpak:
-    needs: cargo-sources
     runs-on: ubuntu-latest
     container:
       image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-51
@@ -26,8 +25,8 @@ jobs:
         - /usr/local/.ghcup:/host/usr/local/.ghcup
         - /opt/ghc:/host/opt/ghc
         - /opt/hostedtoolcache:/host/opt/hostedtoolcache
-    permissions:
-      contents: write
+    outputs:
+      bundle: ${{ steps.bundle.outputs.name }}
     steps:
       - name: Free disk space on the runner
         shell: bash
@@ -37,20 +36,21 @@ jobs:
             find "$dir" -mindepth 1 -delete || true
           done
           df -h /
-      - uses: actions/checkout@v7
-      - id: version
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: bundle
         shell: bash
         run: |
           if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then
-            echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+            version="${GITHUB_REF_NAME#v}"
           else
-            echo "version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+            version="$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)-${GITHUB_SHA::7}"
           fi
-      - uses: flatpak/flatpak-github-actions/flatpak-builder@v6
+          echo "name=ampghost-${version}-x86_64.flatpak" >> "$GITHUB_OUTPUT"
+      - uses: flatpak/flatpak-github-actions/flatpak-builder@79327416609af08178ad73b352877e51450790b3 # v6.8
         with:
           manifest-path: build-aux/flatpak/io.github.janick_foundry.AmpGhost.json
-          bundle: ampghost-${{ steps.version.outputs.version }}-x86_64.flatpak
-          artifact-name: ampghost-${{ steps.version.outputs.version }}-x86_64.flatpak
+          bundle: ${{ steps.bundle.outputs.name }}
+          artifact-name: ${{ steps.bundle.outputs.name }}
           cache-key: flatpak-builder-${{ hashFiles('build-aux/flatpak/**', 'Cargo.lock') }}
       - name: Show disk usage
         if: always()
@@ -58,23 +58,26 @@ jobs:
         run: |
           df -h /
           du -sh .flatpak-builder flatpak_app repo 2>/dev/null || true
-      - id: notes
-        if: github.ref_type == 'tag'
+
+  publish:
+    if: github.ref_type == 'tag'
+    needs: [check, flatpak]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      BUNDLE: ${{ needs.flatpak.outputs.bundle }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.flatpak.outputs.bundle }}
+      - name: Create the draft release
         shell: bash
         run: |
-          notes="build-aux/release-notes/${GITHUB_REF_NAME}.md"
-          if [[ -f "$notes" ]]; then
-            echo "path=$notes" >> "$GITHUB_OUTPUT"
-          else
-            echo "::warning::$notes not found, the release only gets generated notes"
-            echo "path=" >> "$GITHUB_OUTPUT"
-          fi
-      - if: github.ref_type == 'tag'
-        uses: softprops/action-gh-release@v3
-        with:
-          files: ampghost-${{ steps.version.outputs.version }}-x86_64.flatpak
-          body_path: ${{ steps.notes.outputs.path }}
-          generate_release_notes: true
-          draft: false
-          prerelease: false
-          make_latest: true
+          python3 build-aux/release.py notes "$GITHUB_REF_NAME" > "$RUNNER_TEMP/notes.md"
+          gh release create "$GITHUB_REF_NAME" "$BUNDLE" --draft --verify-tag \
+            --title "$GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/notes.md" --generate-notes
