@@ -6,185 +6,145 @@
 
 Control your BOSS Katana MK II amp from Linux
 
-[![License: GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-blue.svg)](https://github.com/janick-foundry/ampghost/blob/main/LICENSE)
+[![License](https://img.shields.io/badge/license-GPL--3.0--or--later-blue)](LICENSE)
 [![Latest release](https://img.shields.io/github/v/release/janick-foundry/ampghost)](https://github.com/janick-foundry/ampghost/releases/latest)
-[![Flatpak](https://github.com/janick-foundry/ampghost/actions/workflows/flatpak.yml/badge.svg)](https://github.com/janick-foundry/ampghost/actions/workflows/flatpak.yml)
+[![Flatpak](https://img.shields.io/badge/Flatpak-x86__64-4A86CF?logo=flatpak&logoColor=white)](https://github.com/janick-foundry/ampghost/releases/latest)
+[![Made with libadwaita 1.10](https://img.shields.io/badge/made_with-libadwaita_1.10-4A86CF?logo=gnome&logoColor=white)](https://gnome.pages.gitlab.gnome.org/libadwaita/)
+
+<img src="docs/screenshots/main-window.png" alt="AmpGhost editing the Amp block of a Katana 50 MK II, half in the dark and half in the light style">
 
 </div>
 
-AmpGhost is a GTK 4 / libadwaita desktop editor for the BOSS Katana MK II guitar amplifier,
-written in Rust. It talks to the amp over MIDI and lets you shape the sound of the current
-patch from your computer, keep a library of local presets and back up the amp.
-
-![AmpGhost main window with the Amp block of the signal chain open](docs/screenshots/main-window.png)
+AmpGhost is a native app for controlling your BOSS Katana MK II amp from your favourite Linux
+desktop. It is written in Rust and built with GTK and libadwaita, so it is fast and smooth, looks at
+home on GNOME and runs on other Linux desktops too. Just plug and play: AmpGhost finds the amp on
+its own and reconnects whenever you unplug it and plug it back in. Check
+[which models it supports](#supported-hardware) before you install it.
 
 ## Features
 
-- See the whole signal chain, switch blocks on and off and change the chain order
-- Edit amp, booster, mod, FX, delay, reverb, EQ, send/return, noise gate, solo and contour
-  parameters live; every change is read back from the amp and verified
-- Switch channels: Panel plus A1, A2, B1 and B2 on the Katana 50 MK II, or
-  A1–A4 and B1–B4 on the Katana HEAD MK II
-- Save the current sound to an amp channel the way BOSS TONE STUDIO does; the previous
-  sound is backed up first and the result is verified by reading the channel back
-- Keep local presets, each with an optional note: save the current sound, apply, edit and delete
-  presets
-- Import presets from BOSS TONE STUDIO `.tsl` livesets, one patch or the whole liveset, try a
-  patch on the amp before you keep it, and export local presets to `.tsl`
-- Back up the whole amp (system settings and stored channels) to a BOSS TONE STUDIO `.alb` file
-- Automatic backup of the temporary patch before a preset, an imported tone or a reloaded channel
-  replaces it
+- Shape your sound live: see the whole signal chain, switch effects on and off, change their order
+  and tune the amp and every effect
+- Your Katana is safe: nothing is stored to a channel until you confirm it, the sound you had is
+  backed up before another one replaces it, and every change is read back from the amp and checked
+- Switch the amp's channels and save your sound to any of the A and B channels
+- Back up the whole amp to one file, with its system settings and all channels
+- Turn a knob on the amp and the window follows
+- Bring your own tones: import `.tsl` files from
+  [BOSS Tone Exchange](https://bosstoneexchange.com/gear/katana_mk2/) or from the community at
+  [GuitarPatches](https://www.guitarpatches.com/patches.php?unit=KATANAMKII), and try them on the
+  amp before you keep them
+- Save your own sounds as presets on your computer, or export them to a `.tsl` file and share them
+- Follows your light or dark style, like any GNOME app
+- Installs on any Linux distribution that has Flatpak
+- Keyboard shortcuts for the common actions
+- Tested on my own Katana 50 MK II before every release
 
 ## Supported hardware
 
-| Hardware | Since | Tested |
+| Model | Supported | Tested on a real amp |
 | --- | --- | --- |
-| Katana 50 MK II | 0.1.0 | Yes, on a real unit |
-| Katana HEAD MK II | 0.3.0 | Yes, on a real unit |
-| Airstep Kat (XSONIC) | 0.3.0 | Yes |
+| Katana 50 MK II | Yes | Yes |
+| Katana HEAD MK II | Yes | Yes |
+| Katana 100 MK II | No | Not yet, [can you help?](https://github.com/janick-foundry/ampghost/issues/new) |
+| Katana 100/212 MK II | No | Not yet, [can you help?](https://github.com/janick-foundry/ampghost/issues/new) |
+| Katana 50 MK II EX | No | Not yet, [can you help?](https://github.com/janick-foundry/ampghost/issues/new) |
+| Katana Artist MK II | No | Not yet, [can you help?](https://github.com/janick-foundry/ampghost/issues/new) |
+| Katana Artist HEAD MK II | No | Not yet, [can you help?](https://github.com/janick-foundry/ampghost/issues/new) |
 
-The Airstep Kat is a Bluetooth MIDI footswitch. AmpGhost has no code specific to it; it
-worked in testing as a Bluetooth MIDI link to the Katana HEAD MK II.
+AmpGhost writes nothing to a model that nobody has tried on a real amp yet. If you own one of
+them, [open an issue](https://github.com/janick-foundry/ampghost/issues/new) and say which model
+you have. The Katana MK III is not supported.
 
-Katana 50 MK III support is under analysis.
+## Install
 
-AmpGhost works on a connected amp. Until it finds a supported Katana, the window shows only the
-connection status; presets, import and export become available once the amp is connected.
+AmpGhost comes as one Flatpak file. If your distribution does not have Flatpak yet,
+[set it up first](https://flatpak.org/setup/).
 
-AmpGhost runs on Linux. Release bundles are built for x86_64.
+1. Download `ampghost-<version>-x86_64.flatpak` from the
+   [latest release](https://github.com/janick-foundry/ampghost/releases/latest).
+2. Install it:
 
-## Installation
+   ```sh
+   flatpak install --user ampghost-<version>-x86_64.flatpak
+   ```
 
-Download `ampghost-<version>-x86_64.flatpak` from the
-[latest release](https://github.com/janick-foundry/ampghost/releases/latest) and install it for
-your user:
+   If Flatpak asks to add Flathub, say yes. AmpGhost needs the GNOME runtime from there.
+3. Plug in your Katana and start AmpGhost from your app menu.
 
-```sh
-flatpak install --user ampghost-<version>-x86_64.flatpak
-flatpak run io.github.janick_foundry.AmpGhost
-```
+### Update
 
-> [!NOTE]
-> Connect a supported Katana and turn it on, before or after you start AmpGhost.
-> USB is typical; Bluetooth MIDI also works when the system exposes the amp as a MIDI port.
-> The app finds the amp on its own and reconnects if you unplug it, without losing your unsaved edits.
-
-The bundle needs the GNOME 51 runtime (`org.gnome.Platform//51`) from Flathub. Flatpak installs
-it together with the bundle when it can reach Flathub; if the Flathub remote is not set up yet,
-add it first:
-
-```sh
-flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
-```
-
-After installation AmpGhost also appears in your application launcher.
-
-## Update
-
-Flatpak bundles do not update themselves. Download the bundle of the newer release and install it
-over the current one:
+Download the newer file and install it over the old one. Your presets and backups stay.
 
 ```sh
 flatpak install --user --reinstall ampghost-<version>-x86_64.flatpak
 ```
 
-Your presets and backups are kept. Presets saved by 0.3.0 or older are converted the first time a
-newer version starts, and an older version cannot read them afterwards.
-
-## Uninstall
+### Uninstall
 
 ```sh
 flatpak uninstall --user io.github.janick_foundry.AmpGhost
 ```
 
-Presets and backups stay in `~/.var/app/io.github.janick_foundry.AmpGhost/`. Add `--delete-data`
-to remove them as well, and run `flatpak uninstall --user --unused` to remove the runtime if no
-other app needs it.
+Your presets and backups stay in `~/.var/app/io.github.janick_foundry.AmpGhost/`. Add
+`--delete-data` to the command to remove them too.
 
-## Tone files (.tsl)
+## Built with AI
 
-BOSS Tone Studio stores livesets in `.tsl` files. A liveset holds one or more patches, and
-AmpGhost can import and export livesets for the Katana MK II.
-
-### Where to find them
-
-- [BOSS Tone Exchange](https://bosstoneexchange.com/gear/katana_mk2/): livesets shared by Katana
-  MK II players. Downloading needs a free Roland account.
-- [GuitarPatches](https://www.guitarpatches.com/patches.php?unit=KATANAMKII): a community library
-  of Katana MK II patches. Some downloads are zipped, so unpack the `.tsl` file first.
-
-### Import
-
-Choose **Import Presets (.tsl)…** in the main menu and open a file. If the liveset holds several
-patches, pick one from the list. AmpGhost shows what it found, for example blocks that are missing
-in older files and get filled with factory defaults, and then offers:
-
-- **Save**: keeps the chosen patch as a preset on your computer. You can change its patch name
-  and add a note first.
-- **Save All**: keeps every patch of the liveset as a preset in one step.
-- **Try on Amp**: backs up the amp's current sound and plays the chosen patch on the amp.
-  **Cancel** puts the earlier sound back. Your amp channels are not changed.
-
-When a preset of the same name already exists, AmpGhost asks what to do with it. AmpGhost only
-accepts livesets made for the Katana MK II; a file for the Katana 50 MK III, or a patch with
-values outside the official ranges, is refused with an error.
-
-### Export
-
-Choose **Export Presets (.tsl)…** in the main menu, tick up to 15 local presets, name the liveset
-and choose where to save it. You can open the file in BOSS Tone Studio or import it into AmpGhost
-again.
-
-## Safety
-
-- AmpGhost writes edits to the amp's temporary patch. It stores to a channel only when you
-  explicitly use Save to Channel and confirm, and it never writes system settings.
-- Before a preset, an imported tone or a reloaded channel replaces the temporary patch, the current
-  temporary patch is backed up automatically. Single parameter edits are written directly.
-- Every write is read back from the amp and verified.
-- Switching channels discards unsaved edits on the amp, so AmpGhost asks for confirmation when
-  the current sound has unsaved changes.
+The idea behind AmpGhost is mine. I design how the app looks and works, I laid out its
+architecture and I make every decision about it. The code and the texts are written by my AI
+agents. They work under strict rules, most of them there to protect your amp, and I try every
+release on my own Katana before it is published.
 
 <details>
-<summary>Build from source</summary>
+<summary>For developers</summary>
 
-Requires the Rust toolchain named in `rust-toolchain.toml` (rustup installs it on the first
-build), the ALSA development files and the GTK 4.22 and libadwaita 1.9 development files.
+### Build the Flatpak
 
-```sh
-cargo build --release
-./target/release/ampghost
-```
-
-`./check.sh` runs formatting, clippy, the build, `cargo deny` and the project checks.
-
-To build the Flatpak bundle you need `flatpak-builder` and the GNOME 51 SDK from Flathub. The
-build downloads the same Rust toolchain itself:
+This works on any distribution with Flatpak and builds the same app that a release ships.
 
 ```sh
-flatpak-builder --user --force-clean --install-deps-from=flathub --repo=repo flatpak_app \
-    build-aux/flatpak/io.github.janick_foundry.AmpGhost.json
-flatpak build-bundle repo ampghost.flatpak io.github.janick_foundry.AmpGhost \
-    --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo
+git clone https://github.com/janick-foundry/ampghost.git
+cd ampghost
+flatpak install --user flathub org.flatpak.Builder
+flatpak run org.flatpak.Builder --user --install --install-deps-from=flathub --force-clean \
+    build-dir build-aux/flatpak/io.github.janick_foundry.AmpGhost.json
+flatpak run io.github.janick_foundry.AmpGhost
 ```
 
-After changing `Cargo.lock`, regenerate the offline crate sources with
-`build-aux/flatpak/update-cargo-sources.sh`. To move to the current stable Rust, run
-`python3 build-aux/rust-toolchain.py update`.
+The build replaces an installed release of AmpGhost.
 
-The repository also contains `ampghost-cli`, a diagnostic command line tool
-(`cargo run -p ampghost-cli -- --help`).
+### Run from source
+
+This is faster while you change the code, but your distribution needs GTK 4.22 and libadwaita 1.9
+or newer. Install [rustup](https://rustup.rs) and the development files:
+
+```sh
+sudo dnf install gcc alsa-lib-devel gtk4-devel libadwaita-devel                 # Fedora
+sudo apt install build-essential libasound2-dev libgtk-4-dev libadwaita-1-dev  # Debian, Ubuntu
+sudo pacman -S base-devel alsa-lib gtk4 libadwaita                              # Arch
+```
+
+Then start a development build. It keeps its presets and backups apart from the installed app,
+and rustup fetches the right Rust version on the first build:
+
+```sh
+./run-dev.sh
+```
+
+Before you send a change, run `./check.sh` and read [AGENTS.md](AGENTS.md) for the rules of the
+code.
 
 </details>
 
 ## License
 
-AmpGhost is licensed under the GNU General Public License, version 3 or later
-(GPL-3.0-or-later). See [LICENSE](LICENSE) and [NOTICE](NOTICE).
+AmpGhost is free software under the GNU General Public License, version 3 or later. See
+[LICENSE](LICENSE).
 
-The parameter maps are derived from Katana Mk2 FxFloorBoard by Colin Willcocks (gumtown), which is
-distributed under the GNU General Public License. Full attribution is in
-[crates/ampghost-params/NOTICE](crates/ampghost-params/NOTICE).
+The parameter maps are derived from Katana Mk2 FxFloorBoard by Colin Willcocks (gumtown), and some
+icons come from Lucide, Phosphor Icons and the Adwaita icon theme. [NOTICE](NOTICE) has the full
+credits.
 
 BOSS and KATANA are trademarks of Roland Corporation. AmpGhost is not affiliated with or endorsed
 by Roland Corporation.
