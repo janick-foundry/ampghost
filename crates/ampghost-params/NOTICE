@@ -55,6 +55,11 @@ Changes made to the derived data
 * 02 41 to 02 45 (MOD Top, Body, Low, High, Level) were listed under the Compressor (ACS)
   instead of AC Guitar Sim (AGS). They now belong to AC Guitar Sim, matching PRM_FX1_ACSIM_* in
   address_map.js and the FX entries at 04 41 to 04 45.
+* The variant selects 06 39 to 06 3D (Booster, MOD, FX, Delay 1, Reverb/Delay 2) had red and
+  green swapped. They now read 0 GREEN, 1 RED, 2 YELLOW, the order of the variant type slots
+  06 24 onwards and of the FXBOX entries in address_map.js, whose selects carry no names.
+  Checked live on 2026-12-05: choosing Red had lit the MOD button green; after the swap the
+  Booster and MOD buttons light in the chosen colour.
 * Two choices stay narrower than the official ranges after a live test on 2026-11-27:
   00 19 Booster Custom Type ends at 7 because the amp rejects 8 (written 8, read back 7), and
   00 21 Amp Type leaves out 25 to 27, which the amp accepts but which give no usable sound,
