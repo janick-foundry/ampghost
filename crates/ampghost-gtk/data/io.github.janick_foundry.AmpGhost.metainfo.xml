@@ -40,6 +40,18 @@
   </recommends>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.5.0" date="2026-12-05">
+      <description>
+        <p>AmpGhost 0.5 welcomes the whole Katana MK II family and makes your effects look exactly the way the amp plays them.</p>
+        <ul>
+          <li>Five more amps: the Katana 100, 100/212, 50 EX, Artist and Artist HEAD MK II connect and get everything the Katana 50 gets, saving to channels included</li>
+          <li>Effects you can trust: Red and Green light up in the colour you picked, AC Guitar Sim in the MOD block finally has its controls, and every effect carries the name BOSS gives it</li>
+          <li>Picks up where you left off: the window remembers its size, the presets panel and the effect you were editing</li>
+          <li>Knows when it is not alone: if another application is connected to your Katana, AmpGhost tells you that changes made there will not show up here</li>
+        </ul>
+        <p>Own one of the new models? Nobody has tried them on a real amp yet, so a short test report on GitHub helps every Katana owner.</p>
+      </description>
+    </release>
     <release version="0.4.0" date="2026-12-05">
       <description>
         <p>AmpGhost 0.4 comes with a brand-new preset library, rebuilt from the ground up.</p>
