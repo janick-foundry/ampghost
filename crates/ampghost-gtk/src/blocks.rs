@@ -60,7 +60,7 @@ impl Category {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Subs {
     Shared,
-    Typed,
+    Typed(&'static str),
     Slot,
 }
 
@@ -76,7 +76,6 @@ pub struct BlockSpec {
     pub subs: Subs,
     pub icon: &'static str,
     pub category: Category,
-    pub passive: bool,
     pub mini: bool,
 }
 
@@ -100,7 +99,6 @@ const fn block(
         subs: Subs::Shared,
         icon: "ampghost-fx-symbolic",
         category: Category::Other,
-        passive: false,
         mini: false,
     }
 }
@@ -113,24 +111,13 @@ const fn look(spec: BlockSpec, icon: &'static str, category: Category) -> BlockS
     }
 }
 
-const fn passive(spec: BlockSpec) -> BlockSpec {
-    BlockSpec {
-        passive: true,
-        ..spec
-    }
-}
-
 const fn mini(spec: BlockSpec) -> BlockSpec {
-    BlockSpec {
-        passive: true,
-        mini: true,
-        ..spec
-    }
+    BlockSpec { mini: true, ..spec }
 }
 
-const fn typed(spec: BlockSpec) -> BlockSpec {
+const fn typed(spec: BlockSpec, family: &'static str) -> BlockSpec {
     BlockSpec {
-        subs: Subs::Typed,
+        subs: Subs::Typed(family),
         ..spec
     }
 }
@@ -141,6 +128,10 @@ const fn slotted(spec: BlockSpec) -> BlockSpec {
         ..spec
     }
 }
+
+const MOD_FX_TYPES: &str = "mod_fx";
+
+const PEDAL_FX_TYPES: &str = "pedal_fx";
 
 pub static BLOCKS: [BlockSpec; 16] = [
     look(
@@ -157,15 +148,18 @@ pub static BLOCKS: [BlockSpec; 16] = [
         Category::Drive,
     ),
     look(
-        typed(block(
-            "mod",
-            "Mod",
-            Some("FX1"),
-            Some("mod_on_off"),
-            Some("mod_type"),
-            Some("select_mod"),
-            &["mod"],
-        )),
+        typed(
+            block(
+                "mod",
+                "Mod",
+                Some("FX1"),
+                Some("mod_on_off"),
+                Some("mod_type"),
+                Some("select_mod"),
+                &["mod"],
+            ),
+            MOD_FX_TYPES,
+        ),
         "ampghost-mod-symbolic",
         Category::Modulation,
     ),
@@ -209,15 +203,18 @@ pub static BLOCKS: [BlockSpec; 16] = [
         Category::Amp,
     ),
     look(
-        typed(block(
-            "fx",
-            "FX",
-            Some("FX2"),
-            Some("fx_on_off"),
-            Some("fx_type"),
-            Some("select_fx"),
-            &["fx"],
-        )),
+        typed(
+            block(
+                "fx",
+                "FX",
+                Some("FX2"),
+                Some("fx_on_off"),
+                Some("fx_type"),
+                Some("select_fx"),
+                &["fx"],
+            ),
+            MOD_FX_TYPES,
+        ),
         "ampghost-fx-symbolic",
         Category::Modulation,
     ),
@@ -286,11 +283,22 @@ pub static BLOCKS: [BlockSpec; 16] = [
         "ampghost-gate-symbolic",
         Category::Amp,
     ),
-    passive(look(
-        block("pedal_fx", "Pedal FX", Some("PDL"), None, None, None, &[]),
+    look(
+        typed(
+            block(
+                "pedal_fx",
+                "Pedal FX",
+                Some("PDL"),
+                Some("pedal_fx_on_off"),
+                Some("pedal_fx_type"),
+                None,
+                &["pedal_fx"],
+            ),
+            PEDAL_FX_TYPES,
+        ),
         "ampghost-pedal-fx-symbolic",
         Category::Other,
-    )),
+    ),
     mini(look(
         block("cab", "Cabinet", Some("CAB"), None, None, None, &[]),
         "ampghost-cab-symbolic",
@@ -426,7 +434,7 @@ fn spec_for_code(table: &ParamTable, code: u8) -> Option<&'static BlockSpec> {
 }
 
 pub fn reorderable(spec: &BlockSpec) -> bool {
-    spec.chain_label.is_some() && !spec.passive
+    spec.chain_label.is_some() && !spec.mini
 }
 
 pub fn pattern_label(table: &ParamTable, pattern: &[u8]) -> String {
@@ -523,7 +531,7 @@ fn title_case(text: &str) -> String {
 fn sub_for(table: &ParamTable, spec: &BlockSpec, value: u16) -> Option<String> {
     match spec.subs {
         Subs::Shared => None,
-        Subs::Typed => table.sub_for_type(value).map(str::to_owned),
+        Subs::Typed(family) => table.sub_for_type(family, value).map(str::to_owned),
         Subs::Slot => Some((u32::from(value) + 1).to_string()),
     }
 }
