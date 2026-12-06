@@ -92,6 +92,19 @@ Changes made to the derived data
   the address order of the EQ blocks, high gain before high cut, where the official page
   shows high cut first. The choices are those of the EQ blocks, which the official menus
   match; high cut choice 10 reads 6.30k as it does there. The table now has 731 parameters.
+* The Harmonist of MOD and FX was completed from BOSS TONE STUDIO for KATANA MkII 2.1.0
+  (address_map.js PRM_FX1_HARMONIST_V1_HARM_*, PRM_FX1_HARMONIST_V2_HARM_*, PRM_MASTER_KEY
+  and the Harmonist pages): the user scales of voice 1 and voice 2 at 01 64 to 01 6F and
+  01 70 to 01 7B for MOD and at 03 64 to 03 6F and 03 70 to 03 7B for FX, one entry per note
+  from C to B, raw 0 to 48 shown as -24 to +24 semitones, and 05 71 Master Key with the
+  twelve keys C (Am) to B (G#m), all "bts". Master Key is one byte of the patch and is listed
+  once; the editor shows it with the Harmonist of both blocks. The twelve bytes of a user
+  scale count from the root of the key, so the note labels in the table are those for
+  Master Key C, and the editor rotates the row titles by Master Key as the official editor
+  does (effect_controller.js). The Harmonist labels taken over from FxFloorBoard were renamed
+  to the official ones: HR1: Harmony, HR1: Pre Delay, HR1: Level (was Voice 1), HR2: Harmony,
+  HR2: Pre Delay, HR2: Level (was Voice 2), HR1: Feedback and Direct Mix. The table now has
+  780 parameters.
 * data/official_ranges.json lists the official raw range of every Temporary patch byte
   (60 00 xx xx) from BOSS TONE STUDIO 2.1.0 address_map.js, as page, byte, size, min, max.
   Full patch writes normalise fixed values and reject any other value outside these ranges.

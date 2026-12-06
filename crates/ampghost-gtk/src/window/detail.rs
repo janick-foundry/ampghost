@@ -255,6 +255,7 @@ impl Ui {
         let structure = Structure {
             block: spec.key,
             type_value: blocks::type_value(self.table, image, spec),
+            title_rotation: blocks::title_rotation(self.table, image, spec),
             writable: writable(&model),
         };
         let current = self

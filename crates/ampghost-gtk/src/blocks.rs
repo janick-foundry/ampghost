@@ -68,6 +68,7 @@ pub enum Subs {
 pub struct SectionSpec {
     pub param_block: &'static str,
     pub title: &'static str,
+    pub titles_rotated_by: Option<&'static str>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -143,9 +144,40 @@ const fn sectioned(spec: BlockSpec, sections: &'static [SectionSpec]) -> BlockSp
 
 const MOD_FX_TYPES: &str = "mod_fx";
 
+const HARMONIST_SHARED: &str = "harmonist";
+
+const HARMONIST_KEY: &str = "harmonist_master_key";
+
+const MOD_SECTIONS: [SectionSpec; 2] = [
+    SectionSpec {
+        param_block: "mod_hr_scale_1",
+        title: "HR1: User Scale",
+        titles_rotated_by: Some(HARMONIST_KEY),
+    },
+    SectionSpec {
+        param_block: "mod_hr_scale_2",
+        title: "HR2: User Scale",
+        titles_rotated_by: Some(HARMONIST_KEY),
+    },
+];
+
+const FX_SECTIONS: [SectionSpec; 2] = [
+    SectionSpec {
+        param_block: "fx_hr_scale_1",
+        title: "HR1: User Scale",
+        titles_rotated_by: Some(HARMONIST_KEY),
+    },
+    SectionSpec {
+        param_block: "fx_hr_scale_2",
+        title: "HR2: User Scale",
+        titles_rotated_by: Some(HARMONIST_KEY),
+    },
+];
+
 const SOLO_SECTIONS: [SectionSpec; 1] = [SectionSpec {
     param_block: "solo_eq",
     title: "Solo EQ",
+    titles_rotated_by: None,
 }];
 
 const PEDAL_FX_TYPES: &str = "pedal_fx";
@@ -165,17 +197,20 @@ pub static BLOCKS: [BlockSpec; 16] = [
         Category::Drive,
     ),
     look(
-        typed(
-            block(
-                "mod",
-                "Mod",
-                Some("FX1"),
-                Some("mod_on_off"),
-                Some("mod_type"),
-                Some("select_mod"),
-                &["mod"],
+        sectioned(
+            typed(
+                block(
+                    "mod",
+                    "Mod",
+                    Some("FX1"),
+                    Some("mod_on_off"),
+                    Some("mod_type"),
+                    Some("select_mod"),
+                    &["mod", HARMONIST_SHARED],
+                ),
+                MOD_FX_TYPES,
             ),
-            MOD_FX_TYPES,
+            &MOD_SECTIONS,
         ),
         "ampghost-mod-symbolic",
         Category::Modulation,
@@ -220,17 +255,20 @@ pub static BLOCKS: [BlockSpec; 16] = [
         Category::Amp,
     ),
     look(
-        typed(
-            block(
-                "fx",
-                "FX",
-                Some("FX2"),
-                Some("fx_on_off"),
-                Some("fx_type"),
-                Some("select_fx"),
-                &["fx"],
+        sectioned(
+            typed(
+                block(
+                    "fx",
+                    "FX",
+                    Some("FX2"),
+                    Some("fx_on_off"),
+                    Some("fx_type"),
+                    Some("select_fx"),
+                    &["fx", HARMONIST_SHARED],
+                ),
+                MOD_FX_TYPES,
             ),
-            MOD_FX_TYPES,
+            &FX_SECTIONS,
         ),
         "ampghost-fx-symbolic",
         Category::Modulation,
@@ -390,7 +428,12 @@ pub fn check_table(table: &ParamTable) -> anyhow::Result<()> {
         .flat_map(|spec| [spec.on_param, spec.type_param, spec.select_param])
         .flatten()
         .map(str::to_owned);
-    for id in named.chain((0..CHAIN_SLOTS).map(slot_id)) {
+    let rotating = BLOCKS
+        .iter()
+        .flat_map(|spec| spec.sections)
+        .filter_map(|section| section.titles_rotated_by)
+        .map(str::to_owned);
+    for id in named.chain(rotating).chain((0..CHAIN_SLOTS).map(slot_id)) {
         check_readable(table.get(&id)?)?;
     }
     for spec in &BLOCKS {
@@ -450,6 +493,25 @@ fn check_subs(table: &ParamTable, spec: &BlockSpec) -> anyhow::Result<()> {
             "type {} of parameter {id} has no controls assigned",
             option.label
         );
+    }
+    let selectable: Vec<String> = options
+        .iter()
+        .filter_map(|option| sub_for(table, spec, option.value))
+        .collect();
+    for section in spec.sections {
+        for param in table
+            .iter()
+            .filter(|param| shown_in_section(param, section))
+        {
+            if let Some(sub) = param.sub() {
+                anyhow::ensure!(
+                    selectable.iter().any(|known| known == sub),
+                    "parameter {} of section {} belongs to group {sub}, which no type of {id} selects",
+                    param.id(),
+                    section.param_block
+                );
+            }
+        }
     }
     Ok(())
 }
@@ -568,10 +630,48 @@ fn shown_in_section(param: &Param, section: &SectionSpec) -> bool {
     param.area() == Area::Patch && !param.is_hidden() && param.block() == section.param_block
 }
 
-pub fn section_params(table: &'static ParamTable, section: &SectionSpec) -> Vec<&'static Param> {
+fn selected_sub(table: &ParamTable, image: &PatchImage, spec: &BlockSpec) -> Option<String> {
+    type_value(table, image, spec).and_then(|value| sub_for(table, spec, value))
+}
+
+fn fits_selected_type(spec: &BlockSpec, selected: Option<&str>, param: &Param) -> bool {
+    spec.subs == Subs::Shared || param.sub().is_none() || param.sub() == selected
+}
+
+pub fn section_params(
+    table: &'static ParamTable,
+    image: &PatchImage,
+    spec: &BlockSpec,
+    section: &SectionSpec,
+) -> Vec<&'static Param> {
+    let selected = selected_sub(table, image, spec);
     table
         .iter()
         .filter(|param| shown_in_section(param, section))
+        .filter(|param| fits_selected_type(spec, selected.as_deref(), param))
+        .collect()
+}
+
+pub fn title_rotation(table: &ParamTable, image: &PatchImage, spec: &BlockSpec) -> Option<u16> {
+    spec.sections
+        .iter()
+        .find_map(|section| section.titles_rotated_by)
+        .and_then(|id| value(table, image, id))
+}
+
+pub fn section_titles(
+    table: &ParamTable,
+    image: &PatchImage,
+    section: &SectionSpec,
+    params: &[&Param],
+) -> Vec<String> {
+    let rotation = section
+        .titles_rotated_by
+        .and_then(|id| value(table, image, id))
+        .map_or(0, usize::from);
+    (0..params.len())
+        .filter_map(|index| params.get((index + rotation) % params.len()))
+        .map(|param| pretty_label(param.label()))
         .collect()
 }
 
@@ -580,8 +680,7 @@ pub fn block_params(
     image: &PatchImage,
     spec: &BlockSpec,
 ) -> Vec<&'static Param> {
-    let filtered = spec.subs != Subs::Shared;
-    let sub = type_value(table, image, spec).and_then(|value| sub_for(table, spec, value));
+    let selected = selected_sub(table, image, spec);
     table
         .iter()
         .filter(|param| param.area() == Area::Patch && !param.is_hidden())
@@ -590,6 +689,6 @@ pub fn block_params(
             let id = Some(param.id());
             id != spec.on_param && id != spec.type_param && id != spec.select_param
         })
-        .filter(|param| !filtered || param.sub().is_none() || param.sub() == sub.as_deref())
+        .filter(|param| fits_selected_type(spec, selected.as_deref(), param))
         .collect()
 }

@@ -27,6 +27,7 @@ type Updater = Box<dyn Fn(u16)>;
 pub struct Structure {
     pub block: &'static str,
     pub type_value: Option<u16>,
+    pub title_rotation: Option<u16>,
     pub writable: bool,
 }
 
@@ -133,9 +134,13 @@ pub fn build(
     }
     content.append(&details.root);
     for section in spec.sections {
+        let params = blocks::section_params(table, image, spec, section);
+        if params.is_empty() {
+            continue;
+        }
+        let titles = blocks::section_titles(table, image, section, &params);
         let group = Section::new(Some(tr(section.title)), None);
-        for param in blocks::section_params(table, section) {
-            let label = blocks::pretty_label(param.label());
+        for (param, label) in params.into_iter().zip(titles) {
             let (row, update) = make_row(param, &label, guard, on_change);
             row.set_sensitive(structure.writable);
             group.add(&row);
