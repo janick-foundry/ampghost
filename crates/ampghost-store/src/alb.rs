@@ -8,7 +8,6 @@ use crate::ordered::{OrderedBlocks, named_blocks};
 
 pub const ALB_FORMAT_REV: &str = "0003";
 pub const ALB_DEVICE: &str = "KATANA MkII";
-pub const ALB_MODEL: &str = "KATANA Mk II";
 pub const ALB_ROWS: usize = 9;
 const LEGACY_PATCH_1_LEN: usize = 0x32;
 const LEGACY_PATCH_2_START: usize = 0x60;
@@ -17,6 +16,7 @@ const LEGACY_SYS_EQ_LEN: usize = 24;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FullBackup {
+    pub model: Option<String>,
     pub system: Vec<NamedBlock>,
     pub user_patches: Vec<Option<Vec<NamedBlock>>>,
 }
@@ -25,7 +25,6 @@ pub struct FullBackup {
 pub struct AlbFile {
     pub format_rev: String,
     pub device: String,
-    pub model: Option<String>,
     pub backup: FullBackup,
 }
 
@@ -37,7 +36,8 @@ struct AlbOut<'a> {
     #[serde(rename = "formatRev")]
     format_rev: &'static str,
     device: &'static str,
-    model: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    model: Option<&'a str>,
 }
 
 #[derive(Deserialize)]
@@ -72,7 +72,7 @@ pub fn encode_alb(backup: &FullBackup) -> Result<String, StoreError> {
             .collect(),
         format_rev: ALB_FORMAT_REV,
         device: ALB_DEVICE,
-        model: ALB_MODEL,
+        model: backup.model.as_deref(),
     };
     Ok(serde_json::to_string(&file)?)
 }
@@ -98,8 +98,8 @@ pub fn decode_alb(text: &str) -> Result<AlbFile, StoreError> {
     Ok(AlbFile {
         format_rev: file.format_rev,
         device: file.device,
-        model: file.model,
         backup: FullBackup {
+            model: file.model,
             system: named_blocks("System", file.system)?,
             user_patches,
         },

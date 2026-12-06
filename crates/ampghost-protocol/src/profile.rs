@@ -26,6 +26,7 @@ pub enum TapTempo {
 #[derive(Debug, PartialEq, Eq)]
 pub struct DeviceProfile {
     pub name: &'static str,
+    pub backup_model: &'static str,
     pub format: &'static PatchFormat,
     pub sysex: SysexHeader,
     pub identity_family: [u8; 2],
@@ -431,6 +432,7 @@ const MK2_EIGHT_CHANNEL_ROWS: [ChannelRow; 9] = [
 
 pub static KATANA_50_MK2: DeviceProfile = DeviceProfile {
     name: "BOSS Katana 50 MK II",
+    backup_model: "KATANA-50 Mk II",
     format: &MK2_FORMAT,
     sysex: MK2_SYSEX,
     identity_family: MK2_IDENTITY_FAMILY,
@@ -467,6 +469,7 @@ pub static KATANA_50_MK2: DeviceProfile = DeviceProfile {
 
 pub static KATANA_HEAD_MK2: DeviceProfile = DeviceProfile {
     name: "BOSS Katana HEAD MK II",
+    backup_model: "KATANA-HEAD Mk II",
     format: &MK2_FORMAT,
     sysex: MK2_SYSEX,
     identity_family: MK2_IDENTITY_FAMILY,
@@ -497,6 +500,7 @@ pub static KATANA_HEAD_MK2: DeviceProfile = DeviceProfile {
 
 pub static KATANA_100_MK2: DeviceProfile = DeviceProfile {
     name: "BOSS Katana 100 MK II",
+    backup_model: "KATANA-100 Mk II",
     format: &MK2_FORMAT,
     sysex: MK2_SYSEX,
     identity_family: MK2_IDENTITY_FAMILY,
@@ -527,6 +531,7 @@ pub static KATANA_100_MK2: DeviceProfile = DeviceProfile {
 
 pub static KATANA_100_212_MK2: DeviceProfile = DeviceProfile {
     name: "BOSS Katana 100/212 MK II",
+    backup_model: "KATANA-100/212 Mk II",
     format: &MK2_FORMAT,
     sysex: MK2_SYSEX,
     identity_family: MK2_IDENTITY_FAMILY,
@@ -557,6 +562,7 @@ pub static KATANA_100_212_MK2: DeviceProfile = DeviceProfile {
 
 pub static KATANA_ARTIST_MK2: DeviceProfile = DeviceProfile {
     name: "BOSS Katana Artist MK II",
+    backup_model: "KATANA Artist Mk II",
     format: &MK2_FORMAT,
     sysex: MK2_SYSEX,
     identity_family: MK2_IDENTITY_FAMILY,
@@ -587,6 +593,7 @@ pub static KATANA_ARTIST_MK2: DeviceProfile = DeviceProfile {
 
 pub static KATANA_50_EX_MK2: DeviceProfile = DeviceProfile {
     name: "BOSS Katana 50 MK II EX",
+    backup_model: "KATANA-50 Mk II EX",
     format: &MK2_FORMAT,
     sysex: MK2_SYSEX,
     identity_family: MK2_IDENTITY_FAMILY,
@@ -617,6 +624,7 @@ pub static KATANA_50_EX_MK2: DeviceProfile = DeviceProfile {
 
 pub static KATANA_ARTIST_HEAD_MK2: DeviceProfile = DeviceProfile {
     name: "BOSS Katana Artist HEAD MK II",
+    backup_model: "KATANA Artist Mk II HEAD",
     format: &MK2_FORMAT,
     sysex: MK2_SYSEX,
     identity_family: MK2_IDENTITY_FAMILY,

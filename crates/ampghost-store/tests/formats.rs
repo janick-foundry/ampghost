@@ -76,15 +76,20 @@ fn tsl_rejects_other_devices_and_revisions() -> TestResult {
 #[test]
 fn alb_round_trips_and_checks_rows() -> TestResult {
     let backup = FullBackup {
+        model: Some("KATANA-50 Mk II".to_owned()),
         system: vec![NamedBlock {
             name: "Setup".to_owned(),
             data: vec![0x00, 0x7F],
         }],
         user_patches: vec![None; 9],
     };
-    let file = decode_alb(&encode_alb(&backup)?)?;
+    let text = encode_alb(&backup)?;
+    assert!(text.contains(r#""model":"KATANA-50 Mk II""#), "{text}");
+    let file = decode_alb(&text)?;
+    assert_eq!(file.backup.model.as_deref(), Some("KATANA-50 Mk II"));
     assert_eq!(file.backup.user_patches.len(), 9);
     let short = FullBackup {
+        model: None,
         system: backup.system.clone(),
         user_patches: vec![None; 8],
     };

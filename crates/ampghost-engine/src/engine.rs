@@ -1007,6 +1007,7 @@ impl Engine {
         }
         sink(Event::Progress(Stage::ReadingBackup { done, total }));
         Ok(FullBackup {
+            model: Some(profile.backup_model.to_owned()),
             system,
             user_patches: rows,
         })

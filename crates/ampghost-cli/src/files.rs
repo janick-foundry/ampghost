@@ -344,7 +344,7 @@ fn alb_info(file: &PathBuf) -> Result<()> {
     let alb = decode_alb(&text)?;
     println!("formatRev:  {}", alb.format_rev);
     println!("device:     {}", alb.device);
-    println!("model:      {}", alb.model.as_deref().unwrap_or("-"));
+    println!("model:      {}", alb.backup.model.as_deref().unwrap_or("-"));
     let mut problems = 0;
     for block in FORMAT.system_blocks {
         match alb

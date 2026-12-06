@@ -8,9 +8,7 @@ mod storage;
 mod syx;
 mod tsl;
 
-pub use alb::{
-    ALB_DEVICE, ALB_FORMAT_REV, ALB_MODEL, ALB_ROWS, AlbFile, FullBackup, decode_alb, encode_alb,
-};
+pub use alb::{ALB_DEVICE, ALB_FORMAT_REV, ALB_ROWS, AlbFile, FullBackup, decode_alb, encode_alb};
 pub use blocks::{BlockImport, NamedBlock, blocks_to_image, default_block, image_to_blocks};
 pub use error::StoreError;
 pub use migration::migrate_preset;
