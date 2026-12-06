@@ -17,7 +17,6 @@ These add to the `AGENTS.md` in the repository root.
 
 - A programmatic widget update must not look like user input. Set the `updating` guard around it (in `params_view.rs` it arrives as the `guard` argument), and check the guard first in every change handler.
 - Do not hold a `borrow_mut()` of `model`, `pending`, `in_flight` or `jobs` across `send` or across a GTK call that can emit a signal. Take what you need out of the borrow first.
-- Closures stored on widgets, actions and timers capture `Rc::downgrade(self)`, not a strong `Rc<Ui>`.
 - Redrawing must not overwrite a value the user set that the amp has not confirmed yet: `pending` and `in_flight` are newer than `model.image`.
 - Every `Job` that writes to the amp has its own arm in `on_failed`, or in `on_store_failed` for the Save to Channel jobs. The arm tells the user what failed and sends `Command::ReadTemp`, because a failed write can leave the amp different from what the window shows. The default arm only shows a toast.
 - Whatever starts an amp operation checks `can_write()` and `is_busy()` first, and its button or action is enabled in `refresh_sensitivity`.
