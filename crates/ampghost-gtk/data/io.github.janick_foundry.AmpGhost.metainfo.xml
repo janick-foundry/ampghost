@@ -40,6 +40,17 @@
   </recommends>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.6.0" date="2026-12-06">
+      <description>
+        <p>AmpGhost 0.6 opens up parts of your sound that until now only BOSS Tone Studio could reach.</p>
+        <ul>
+          <li>Delay in time with the song: tap the tempo right in the Delay block, just like the TAP button on the amp, or type it in BPM. Even the smallest change to the delay time now reaches the amp.</li>
+          <li>Wah at your feet: the Pedal FX block is fully editable, with Pedal Wah, Pedal Bend and Wah 95E, and you choose whether it comes before or after the amp.</li>
+          <li>Solos that cut through: the Solo block gets its own Solo EQ, and the Harmonist follows your key, with Master Key and two scales of your own.</li>
+          <li>A fresh start: Clear Sound resets the current sound to the amp's defaults, and Undo brings your sound back with one click.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.5.0" date="2026-12-05">
       <description>
         <p>AmpGhost 0.5 welcomes the whole Katana MK II family and makes your effects look exactly the way the amp plays them.</p>
