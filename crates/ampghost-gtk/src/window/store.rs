@@ -152,6 +152,45 @@ enum Action {
     },
 }
 
+impl Action {
+    fn response(&self) -> &'static str {
+        match self {
+            Self::Close => "close",
+            Self::ShowBackup(_) => "show-backup",
+            Self::Check(_) => "check",
+            Self::Restore { .. } => "restore",
+        }
+    }
+
+    fn label(&self) -> String {
+        match self {
+            Self::Close => tr("Close"),
+            Self::ShowBackup(_) => tr("Show Backup"),
+            Self::Check(_) => tr("Check Channel"),
+            Self::Restore { .. } => tr("Restore from Backup"),
+        }
+    }
+
+    fn appearance(&self) -> adw::ResponseAppearance {
+        match self {
+            Self::Close => adw::ResponseAppearance::Suggested,
+            Self::Restore {
+                highlighted: true, ..
+            } => adw::ResponseAppearance::Destructive,
+            Self::ShowBackup(_) | Self::Check(_) | Self::Restore { .. } => {
+                adw::ResponseAppearance::Default
+            }
+        }
+    }
+}
+
+#[derive(Clone)]
+struct StoreResult {
+    title: String,
+    body: String,
+    actions: Vec<Action>,
+}
+
 struct Step {
     mark: gtk::Stack,
     detail: gtk::Label,
@@ -159,12 +198,7 @@ struct Step {
 
 pub(super) struct Progress {
     dialog: adw::Dialog,
-    title: gtk::Label,
-    steps_box: gtk::Box,
     steps: Vec<Step>,
-    note: gtk::Label,
-    body: gtk::Label,
-    buttons: gtk::Box,
     cancel: gtk::Button,
     origin: Origin,
     current: Cell<usize>,
@@ -212,12 +246,6 @@ impl Progress {
             .xalign(0.0)
             .css_classes(["dim-label"])
             .build();
-        let body = gtk::Label::builder()
-            .wrap(true)
-            .xalign(0.0)
-            .selectable(true)
-            .visible(false)
-            .build();
         let cancel = cancel_button(ui, origin);
         let buttons = gtk::Box::builder()
             .orientation(gtk::Orientation::Horizontal)
@@ -236,7 +264,6 @@ impl Progress {
         content.append(&title_label);
         content.append(&steps_box);
         content.append(&note);
-        content.append(&body);
         content.append(&buttons);
         let dialog = adw::Dialog::builder()
             .child(&content)
@@ -247,12 +274,7 @@ impl Progress {
         dialog.present(Some(&ui.window));
         let progress = Self {
             dialog,
-            title: title_label,
-            steps_box,
             steps,
-            note,
-            body,
-            buttons,
             cancel,
             origin,
             current: Cell::new(0),
@@ -339,41 +361,6 @@ impl Progress {
                 ),
             ),
             _ => {}
-        }
-    }
-
-    fn show_result(&self, ui: &Rc<Ui>, title: &str, body: &str, actions: Vec<Action>) {
-        self.steps_box.set_visible(false);
-        self.note.set_visible(false);
-        self.title.set_text(title);
-        self.dialog.set_title(title);
-        self.body.set_text(body);
-        self.body.set_visible(true);
-        while let Some(child) = self.buttons.first_child() {
-            self.buttons.remove(&child);
-        }
-        for action in actions {
-            let (label, class) = match &action {
-                Action::Close => (tr("Close"), Some("suggested-action")),
-                Action::ShowBackup(_) => (tr("Show Backup"), None),
-                Action::Check(_) => (tr("Check Channel"), None),
-                Action::Restore { highlighted, .. } => (
-                    tr("Restore from Backup"),
-                    highlighted.then_some("destructive-action"),
-                ),
-            };
-            let button = gtk::Button::builder().label(&label).build();
-            if let Some(class) = class {
-                button.add_css_class(class);
-            }
-            let click_ui = Rc::clone(ui);
-            let dialog = self.dialog.clone();
-            button.connect_clicked(move |_| click_ui.run_action(&dialog, action.clone()));
-            self.buttons.append(&button);
-        }
-        self.dialog.set_can_close(true);
-        if let Some(first) = self.buttons.first_child() {
-            first.grab_focus();
         }
     }
 
@@ -559,16 +546,22 @@ impl Ui {
         };
         self.save_button.set_tooltip_text(Some(&tooltip));
         if !writable {
-            let open = self
-                .save_dialog
-                .borrow()
-                .as_ref()
-                .map(|dialog| dialog.state.dialog.clone());
-            if let Some(dialog) = open {
-                tracing::info!("closing the save dialog, the Katana is gone");
-                dialog.force_close();
-            }
+            self.close_save_dialog("the Katana is gone");
         }
+    }
+
+    pub(super) fn close_save_dialog(&self, reason: &str) -> bool {
+        let open = self
+            .save_dialog
+            .borrow()
+            .as_ref()
+            .map(|dialog| dialog.state.dialog.clone());
+        let Some(dialog) = open else {
+            return false;
+        };
+        tracing::info!(reason, "closing the save dialog");
+        dialog.force_close();
+        true
     }
 
     pub(super) fn prompt_save_to_channel(self: &Rc<Self>) {
@@ -737,6 +730,7 @@ impl Ui {
         let response_entry = entry.clone();
         let response_state = Rc::clone(state);
         state.dialog.connect_response(None, move |_, response| {
+            response_ui.save_dialog.borrow_mut().take();
             if response != "save" {
                 tracing::info!("save to channel dismissed, nothing sent");
                 return;
@@ -810,10 +804,11 @@ impl Ui {
     }
 
     fn start_save(self: &Rc<Self>, channel: Channel, name: String) {
-        if !self.can_save_to_channel() {
+        let shown = self.model.borrow().image.clone();
+        let Some(confirmed) = shown.filter(|_| self.can_save_to_channel()) else {
             self.toast(&tr("Saving is not possible right now, nothing was written"));
             return;
-        }
+        };
         tracing::info!(%channel, %name, "save to channel confirmed");
         self.cancel.store(false, Ordering::SeqCst);
         self.save_cancelled.set(false);
@@ -826,7 +821,11 @@ impl Ui {
         let stamp = Self::timestamp();
         self.send(
             Command::BackupChannel { channel, stamp },
-            Job::BackupChannel { channel, name },
+            Job::BackupChannel {
+                channel,
+                name,
+                confirmed,
+            },
         );
     }
 
@@ -838,7 +837,10 @@ impl Ui {
         stored_name: &str,
     ) {
         tracing::info!(%channel, %key, stored = %stored_name, "channel backed up");
-        let Some(Job::BackupChannel { name, .. }) = job else {
+        let Some(Job::BackupChannel {
+            name, confirmed, ..
+        }) = job
+        else {
             return;
         };
         if let Some(progress) = self.progress.borrow().as_ref() {
@@ -865,6 +867,7 @@ impl Ui {
                 channel,
                 name: name.clone(),
                 backup: key,
+                confirmed: confirmed.clone(),
             },
             Job::StoreChannel(channel),
         );
@@ -887,28 +890,75 @@ impl Ui {
     }
 
     fn close_progress(&self) {
-        if let Some(progress) = self.progress.borrow_mut().take() {
+        let progress = self.progress.borrow_mut().take();
+        if let Some(progress) = progress {
             progress.close();
+        }
+        let result = self.store_result.borrow_mut().take();
+        if let Some(result) = result {
+            result.force_close();
         }
     }
 
     fn progress_result(self: &Rc<Self>, title: &str, body: &str, actions: Vec<Action>) {
-        let progress = self.progress.borrow();
-        if let Some(progress) = progress.as_ref() {
-            progress.show_result(self, title, body, actions);
-            return;
+        self.close_progress();
+        self.present_result(StoreResult {
+            title: title.to_owned(),
+            body: body.to_owned(),
+            actions,
+        });
+    }
+
+    fn present_result(self: &Rc<Self>, result: StoreResult) {
+        let dialog = adw::AlertDialog::new(Some(&result.title), Some(&result.body));
+        for action in &result.actions {
+            let response = action.response();
+            dialog.add_response(response, &action.label());
+            dialog.set_response_appearance(response, action.appearance());
         }
-        drop(progress);
-        let channel = actions
+        dialog.set_default_response(Some(Action::Close.response()));
+        dialog.set_close_response(Action::Close.response());
+        let ui = Rc::downgrade(self);
+        dialog.connect_response(None, move |dialog, response| {
+            if let Some(ui) = ui.upgrade() {
+                ui.on_result_response(dialog, response, &result);
+            }
+        });
+        *self.store_result.borrow_mut() = Some(dialog.clone());
+        dialog.present(Some(&self.window));
+    }
+
+    fn on_result_response(
+        self: &Rc<Self>,
+        dialog: &adw::AlertDialog,
+        response: &str,
+        result: &StoreResult,
+    ) {
+        self.store_result
+            .borrow_mut()
+            .take_if(|shown| &*shown == dialog);
+        let chosen = result
+            .actions
             .iter()
-            .find_map(|action| match action {
-                Action::Check(pending) | Action::Restore { pending, .. } => Some(pending.channel),
-                _ => None,
-            })
-            .unwrap_or(Channel::A1);
-        let progress = Progress::new(self, Origin::Check, channel, title);
-        progress.show_result(self, title, body, actions);
-        *self.progress.borrow_mut() = Some(progress);
+            .find(|action| action.response() == response);
+        match chosen {
+            Some(Action::ShowBackup(key)) => {
+                self.show_backup(key);
+                self.present_result(result.clone());
+            }
+            Some(Action::Check(pending)) => {
+                if self.can_write() && !self.is_busy() {
+                    self.check_channel(pending.clone());
+                } else {
+                    self.toast(&tr("Connect the Katana first"));
+                    self.present_result(result.clone());
+                }
+            }
+            Some(Action::Restore { pending, .. }) => {
+                self.confirm_restore(pending.clone(), result.clone());
+            }
+            Some(Action::Close) | None => {}
+        }
     }
 
     fn adopt_store_temp(&self, report: &StoreReport, origin: Origin) {
@@ -1177,33 +1227,7 @@ impl Ui {
         self.send(Command::CheckChannel(pending), Job::CheckChannel(channel));
     }
 
-    fn run_action(self: &Rc<Self>, dialog: &adw::Dialog, action: Action) {
-        match action {
-            Action::Close => {
-                let ours = self
-                    .progress
-                    .borrow()
-                    .as_ref()
-                    .is_some_and(|progress| &progress.dialog == dialog);
-                if ours {
-                    self.close_progress();
-                } else {
-                    dialog.force_close();
-                }
-            }
-            Action::ShowBackup(key) => self.show_backup(&key),
-            Action::Check(pending) => {
-                if self.can_write() && !self.is_busy() {
-                    self.check_channel(pending);
-                } else {
-                    self.toast(&tr("Connect the Katana first"));
-                }
-            }
-            Action::Restore { pending, .. } => self.confirm_restore(pending),
-        }
-    }
-
-    fn confirm_restore(self: &Rc<Self>, pending: PendingStore) {
+    fn confirm_restore(self: &Rc<Self>, pending: PendingStore, result: StoreResult) {
         let label = pending.channel.label();
         let dialog = adw::AlertDialog::new(
             Some(&trf(
@@ -1220,23 +1244,22 @@ impl Ui {
         dialog.set_response_appearance("restore", adw::ResponseAppearance::Destructive);
         dialog.set_default_response(Some("cancel"));
         dialog.set_close_response("cancel");
-        let ui = Rc::clone(self);
+        let ui = Rc::downgrade(self);
         dialog.connect_response(None, move |_, response| {
-            if response == "restore" {
-                ui.start_restore(pending.clone());
+            let Some(ui) = ui.upgrade() else {
+                return;
+            };
+            if response != "restore" || !ui.start_restore(pending.clone()) {
+                ui.present_result(result.clone());
             }
         });
-        let parent = self.progress.borrow().as_ref().map_or_else(
-            || self.window.clone().upcast(),
-            |progress| progress.dialog.clone().upcast::<gtk::Widget>(),
-        );
-        dialog.present(Some(&parent));
+        dialog.present(Some(&self.window));
     }
 
-    fn start_restore(self: &Rc<Self>, pending: PendingStore) {
+    fn start_restore(self: &Rc<Self>, pending: PendingStore) -> bool {
         if !self.can_write() || self.is_busy() {
             self.toast(&tr("Saving is not possible right now, nothing was written"));
-            return;
+            return false;
         }
         let channel = pending.channel;
         tracing::info!(%channel, backup = %pending.backup, "restore from backup confirmed");
@@ -1257,6 +1280,7 @@ impl Ui {
             },
             Job::RestoreChannel(channel),
         );
+        true
     }
 
     pub(super) fn show_backup(&self, key: &str) {

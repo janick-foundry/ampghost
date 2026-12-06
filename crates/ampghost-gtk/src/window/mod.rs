@@ -61,6 +61,7 @@ pub struct Ui {
     save_cancelled: Cell<bool>,
     save_dialog: RefCell<Option<store::SaveDialog>>,
     progress: RefCell<Option<store::Progress>>,
+    store_result: RefCell<Option<adw::AlertDialog>>,
     stack: gtk::Stack,
     split: adw::OverlaySplitView,
     content_toggle: gtk::Revealer,
@@ -294,6 +295,7 @@ impl Ui {
             save_cancelled: Cell::new(false),
             save_dialog: RefCell::new(None),
             progress: RefCell::new(None),
+            store_result: RefCell::new(None),
             stack,
             split: split.clone(),
             content_toggle,
@@ -910,6 +912,11 @@ impl Ui {
             return;
         };
         if packet.address() == profile.current_channel {
+            if self.close_save_dialog("channel changed on the amp") {
+                self.toast(&tr(
+                    "The channel changed on the Katana, nothing was written",
+                ));
+            }
             match parse_current_channel(packet.data()) {
                 Ok(channel) => {
                     tracing::info!(%channel, "amp reports channel change");

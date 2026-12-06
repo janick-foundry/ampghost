@@ -53,6 +53,8 @@ pub enum EngineError {
     BackupMismatch(String),
     #[error("the current sound has not been read from the Katana yet")]
     TempUnknown,
+    #[error("the sound on the Katana changed after the save was confirmed")]
+    SoundChanged,
     #[error("engine thread is not running")]
     Stopped,
 }

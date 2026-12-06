@@ -64,6 +64,7 @@ pub enum Command {
         channel: Channel,
         name: String,
         backup: String,
+        confirmed: PatchImage,
     },
     CheckChannel(PendingStore),
     RestoreChannel {

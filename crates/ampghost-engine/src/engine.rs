@@ -305,7 +305,8 @@ impl Engine {
                 channel,
                 name,
                 backup,
-            } => self.store_to_channel(channel, &name, backup, sink),
+                confirmed,
+            } => self.store_to_channel(channel, &name, backup, &confirmed, sink),
             Command::CheckChannel(pending) => self.check_channel(pending, sink),
             Command::RestoreChannel {
                 channel,
@@ -777,6 +778,7 @@ impl Engine {
         channel: Channel,
         name: &str,
         backup: String,
+        confirmed: &PatchImage,
         sink: &mut dyn FnMut(Event),
     ) -> Result<Event, EngineError> {
         self.session()?.profile()?.store_target(channel)?;
@@ -787,6 +789,17 @@ impl Engine {
         let session = self.session()?;
         let profile = session.profile()?;
         let mut intended = session.known_temp().ok_or(EngineError::TempUnknown)?;
+        let changed = verify(confirmed, &intended, &profile.store_compare).mismatch_offsets();
+        if !changed.is_empty() {
+            let differing = changed
+                .iter()
+                .take(16)
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join(", ");
+            tracing::warn!(%channel, bytes = changed.len(), %differing, "sound on the amp differs from the confirmed one, nothing sent");
+            return Err(EngineError::SoundChanged);
+        }
         let from = intended.name();
         intended.set_name(name)?;
         tracing::info!(%from, to = %intended.name(), "patch name sent with the store");
