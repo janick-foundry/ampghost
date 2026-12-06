@@ -446,7 +446,8 @@ impl Engine {
                 image: current,
             });
         }
-        session.write_verified(&target, Some(&changed), sink)
+        let offsets = whole_param_offsets(table, writes, &changed)?;
+        session.write_verified(&target, Some(&offsets), sink)
     }
 
     fn write_chain(
@@ -1191,6 +1192,23 @@ pub fn apply_param_writes(
     }
     link_variant_types(current, &mut target, links)?;
     Ok(target)
+}
+
+fn whole_param_offsets(
+    table: &ParamTable,
+    writes: &[ParamWrite],
+    changed: &[PatchOffset],
+) -> Result<Vec<PatchOffset>, EngineError> {
+    let mut offsets = changed.to_vec();
+    for write in writes {
+        let param = table.get(&write.id)?;
+        let start = param.patch_offset()?;
+        let span = (0..u32::from(param.size())).map(|distance| start.plus(distance));
+        if span.clone().any(|offset| changed.contains(&offset)) {
+            offsets.extend(span);
+        }
+    }
+    Ok(offsets)
 }
 
 fn link_variant_types(

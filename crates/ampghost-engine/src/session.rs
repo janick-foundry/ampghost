@@ -623,9 +623,10 @@ impl Session {
         tracing::warn!(
             bytes = report.mismatches.len(),
             %differing,
-            "verify mismatch, rewriting differing bytes once"
+            "verify mismatch, writing once more"
         );
-        let retry = profile.partial_write_plan(target, &report.mismatch_offsets())?;
+        let rewritten = offsets.map_or_else(|| report.mismatch_offsets(), <[PatchOffset]>::to_vec);
+        let retry = profile.partial_write_plan(target, &rewritten)?;
         packets += retry.len();
         sink(Event::Progress(Stage::Rewriting {
             bytes: report.mismatches.len(),
