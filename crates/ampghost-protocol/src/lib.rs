@@ -21,6 +21,6 @@ pub use patch::{
     is_patch_name_char, validate_patch_name,
 };
 pub use plan::{WriteOrder, plan_full_write, plan_partial_write};
-pub use profile::{ChannelRow, DeviceProfile, KATANA_50_MK2, PROFILES, profile_for};
+pub use profile::{ChannelRow, DeviceProfile, KATANA_50_MK2, PROFILES, TapTempo, profile_for};
 pub use sysex::{Dt1, Incoming, Rq1, SysexHeader, checksum, program_change, split_messages};
 pub use verify::{ByteMismatch, LinkedType, VerifyReport, VerifyRules, verify};

@@ -293,6 +293,7 @@ impl Engine {
             Command::WriteChain(pattern) => {
                 self.write_chain(pattern, sink).map(Event::ChainWritten)
             }
+            Command::TapTempo(tap) => self.session()?.tap_tempo(tap).map(|()| Event::TempoTapped),
             Command::SwitchChannel(channel) => self
                 .switch_channel(channel, sink)
                 .map(Event::ChannelSwitched),

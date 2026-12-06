@@ -1,4 +1,6 @@
-use ampghost_protocol::{Channel, Dt1, Identity, PatchImage, ProgramChangeMap, VerifyReport};
+use ampghost_protocol::{
+    Channel, Dt1, Identity, PatchImage, ProgramChangeMap, TapTempo, VerifyReport,
+};
 use ampghost_store::FullBackup;
 
 use crate::error::EngineError;
@@ -47,6 +49,7 @@ pub enum Command {
     WriteTemp(PatchImage),
     WriteParams(Vec<ParamWrite>),
     WriteChain(u8),
+    TapTempo(TapTempo),
     SwitchChannel(Channel),
     BackupTemp {
         key: String,
@@ -292,6 +295,7 @@ pub enum Event {
     Progress(Stage),
     WriteVerified(WriteOutcome),
     ChainWritten(ChainOutcome),
+    TempoTapped,
     ChannelSwitched(SwitchOutcome),
     BackupSaved {
         key: String,

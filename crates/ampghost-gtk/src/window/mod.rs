@@ -192,6 +192,18 @@ fn install_actions(app: &adw::Application, ui: &Rc<Ui>) {
         }
     });
     ui.window.add_action(&undo_chain);
+    let tap_tempo = gio::SimpleAction::new("tap-tempo", Some(glib::VariantTy::STRING));
+    let tap_ui = Rc::clone(ui);
+    tap_tempo.connect_activate(move |_, parameter| {
+        let tempo = parameter
+            .and_then(glib::Variant::get::<String>)
+            .and_then(|key| blocks::spec(&key))
+            .and_then(|spec| spec.tempo);
+        if let Some(tempo) = tempo {
+            tap_ui.tap_tempo(tempo);
+        }
+    });
+    ui.window.add_action(&tap_tempo);
     let quit = gio::SimpleAction::new("quit", None);
     let quit_ui = Rc::clone(ui);
     quit.connect_activate(move |_, _| quit_ui.window.close());
@@ -498,7 +510,7 @@ impl Ui {
             | Event::ChannelStored(_)
             | Event::ChannelChecked(_)
             | Event::ChannelRestored(_)) => self.on_store_event(job.as_ref(), event),
-            Event::ShutDown => {}
+            Event::TempoTapped | Event::ShutDown => {}
         }
         if ended {
             self.after_job();
@@ -719,6 +731,13 @@ impl Ui {
             (Some(Job::SavePreset), _) => {
                 self.model.borrow_mut().pending_switch = None;
                 self.toast(&report::chain(error));
+            }
+            (Some(Job::TapTempo), _) => {
+                self.toast(&trf(
+                    "Could not send the tap: {error}",
+                    &[("error", &report::chain(error))],
+                ));
+                self.send(Command::ReadTemp, Job::ReadTemp);
             }
             _ => self.toast(&report::chain(error)),
         }
@@ -1000,7 +1019,7 @@ impl Ui {
                 action.set_enabled(enabled);
             }
         }
-        for name in ["save-preset", "reload"] {
+        for name in ["save-preset", "reload", "tap-tempo"] {
             if let Some(action) = self
                 .window
                 .lookup_action(name)

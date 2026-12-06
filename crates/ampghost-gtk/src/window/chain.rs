@@ -248,7 +248,7 @@ impl Ui {
             && self.jobs.borrow().iter().all(|job| {
                 matches!(
                     job,
-                    Job::WriteChain { .. } | Job::WriteParams | Job::ListPresets
+                    Job::WriteChain { .. } | Job::WriteParams | Job::ListPresets | Job::TapTempo
                 )
             })
     }

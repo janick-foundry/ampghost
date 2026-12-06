@@ -20,6 +20,7 @@ pub enum Job {
     WriteChain {
         undo: bool,
     },
+    TapTempo,
     Switch(Channel),
     Backup(FollowUp),
     SavePreset,
@@ -51,7 +52,10 @@ pub enum Job {
 
 impl Job {
     pub fn shows_status(&self) -> bool {
-        !matches!(self, Self::ListPresets | Self::MigratePresets)
+        !matches!(
+            self,
+            Self::ListPresets | Self::MigratePresets | Self::TapTempo
+        )
     }
 
     pub fn status_text(&self) -> String {
@@ -91,7 +95,7 @@ impl Job {
             Self::RestoreChannel(channel) => {
                 trf("Restoring {channel}…", &[("channel", channel.label())])
             }
-            Self::ListPresets | Self::MigratePresets => String::new(),
+            Self::ListPresets | Self::MigratePresets | Self::TapTempo => String::new(),
         }
     }
 }

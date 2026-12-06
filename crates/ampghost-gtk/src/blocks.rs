@@ -1,6 +1,6 @@
 use crate::i18n::tr;
 use ampghost_params::{Area, Param, ParamKind, ParamTable};
-use ampghost_protocol::{PROFILES, PatchImage};
+use ampghost_protocol::{PROFILES, PatchImage, TapTempo};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Variant {
@@ -72,6 +72,12 @@ pub struct SectionSpec {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TempoSpec {
+    pub tap: TapTempo,
+    pub time_param: &'static str,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BlockSpec {
     pub key: &'static str,
     pub title: &'static str,
@@ -85,6 +91,7 @@ pub struct BlockSpec {
     pub icon: &'static str,
     pub category: Category,
     pub mini: bool,
+    pub tempo: Option<TempoSpec>,
 }
 
 const fn block(
@@ -109,6 +116,7 @@ const fn block(
         icon: "ampghost-fx-symbolic",
         category: Category::Other,
         mini: false,
+        tempo: None,
     }
 }
 
@@ -140,6 +148,13 @@ const fn slotted(spec: BlockSpec) -> BlockSpec {
 
 const fn sectioned(spec: BlockSpec, sections: &'static [SectionSpec]) -> BlockSpec {
     BlockSpec { sections, ..spec }
+}
+
+const fn tapped(spec: BlockSpec, tap: TapTempo, time_param: &'static str) -> BlockSpec {
+    BlockSpec {
+        tempo: Some(TempoSpec { tap, time_param }),
+        ..spec
+    }
 }
 
 const MOD_FX_TYPES: &str = "mod_fx";
@@ -273,31 +288,39 @@ pub static BLOCKS: [BlockSpec; 16] = [
         "ampghost-fx-symbolic",
         Category::Modulation,
     ),
-    look(
-        block(
-            "delay1",
-            "Delay",
-            Some("DD1"),
-            Some("delay1_on_off"),
-            Some("delay1_type"),
-            Some("select_delay1"),
-            &["delay1"],
+    tapped(
+        look(
+            block(
+                "delay1",
+                "Delay",
+                Some("DD1"),
+                Some("delay1_on_off"),
+                Some("delay1_type"),
+                Some("select_delay1"),
+                &["delay1"],
+            ),
+            "ampghost-delay-symbolic",
+            Category::Ambient,
         ),
-        "ampghost-delay-symbolic",
-        Category::Ambient,
+        TapTempo::Delay,
+        "delay1_time",
     ),
-    look(
-        block(
-            "delay2",
-            "Delay 2",
-            Some("DD2"),
-            Some("delay2_on_off"),
-            Some("delay2_type"),
-            Some("select_reverb"),
-            &["delay2"],
+    tapped(
+        look(
+            block(
+                "delay2",
+                "Delay 2",
+                Some("DD2"),
+                Some("delay2_on_off"),
+                Some("delay2_type"),
+                Some("select_reverb"),
+                &["delay2"],
+            ),
+            "ampghost-delay2-symbolic",
+            Category::Ambient,
         ),
-        "ampghost-delay2-symbolic",
-        Category::Ambient,
+        TapTempo::Delay2,
+        "delay2_time",
     ),
     look(
         block(
@@ -433,10 +456,26 @@ pub fn check_table(table: &ParamTable) -> anyhow::Result<()> {
         .flat_map(|spec| spec.sections)
         .filter_map(|section| section.titles_rotated_by)
         .map(str::to_owned);
-    for id in named.chain(rotating).chain((0..CHAIN_SLOTS).map(slot_id)) {
+    let timed = BLOCKS
+        .iter()
+        .filter_map(|spec| spec.tempo)
+        .map(|tempo| tempo.time_param.to_owned());
+    for id in named
+        .chain(rotating)
+        .chain(timed)
+        .chain((0..CHAIN_SLOTS).map(slot_id))
+    {
         check_readable(table.get(&id)?)?;
     }
     for spec in &BLOCKS {
+        if let Some(tempo) = spec.tempo {
+            anyhow::ensure!(
+                matches!(table.get(tempo.time_param)?.kind(), ParamKind::Range { .. }),
+                "tempo parameter {} of block {} is not a range",
+                tempo.time_param,
+                spec.key
+            );
+        }
         for name in spec.param_blocks {
             anyhow::ensure!(
                 table.iter().any(|param| param.block() == *name),
@@ -687,7 +726,10 @@ pub fn block_params(
         .filter(|param| spec.param_blocks.contains(&param.block()))
         .filter(|param| {
             let id = Some(param.id());
-            id != spec.on_param && id != spec.type_param && id != spec.select_param
+            id != spec.on_param
+                && id != spec.type_param
+                && id != spec.select_param
+                && id != spec.tempo.map(|tempo| tempo.time_param)
         })
         .filter(|param| fits_selected_type(spec, selected.as_deref(), param))
         .collect()

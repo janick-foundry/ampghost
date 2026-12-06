@@ -9,6 +9,9 @@ use crate::blocks::{self, BlockSpec, Variant};
 use crate::i18n::{tr, trf};
 
 const SPIN_THRESHOLD: u16 = 127;
+const MILLIS_PER_MINUTE: u32 = 60_000;
+const BPM_ENTRY_MIN: u16 = 50;
+const BPM_ENTRY_MAX: u16 = 250;
 pub const CONTENT_WIDTH: i32 = 680;
 pub const CONTENT_TIGHTENING: i32 = 400;
 
@@ -111,6 +114,12 @@ pub fn build(
         updaters.push((param.id(), update));
     }
     content.append(&main.root);
+    if let Some((root, id, update)) =
+        tempo_section(table, spec, structure.writable, guard, on_change)
+    {
+        content.append(&root);
+        updaters.push((id, update));
+    }
     let params = blocks::block_params(table, image, spec);
     let details = Section::new(
         Some(tr("Parameters")),
@@ -226,6 +235,126 @@ fn make_row(
             }
         }
     }
+}
+
+fn tempo_section(
+    table: &'static ParamTable,
+    spec: &'static BlockSpec,
+    writable: bool,
+    guard: &Rc<Cell<bool>>,
+    on_change: &OnChange,
+) -> Option<(gtk::Box, &'static str, Updater)> {
+    let tempo = spec.tempo?;
+    let param = table.get(tempo.time_param).ok()?;
+    let ParamKind::Range {
+        raw_min, raw_max, ..
+    } = param.kind()
+    else {
+        return None;
+    };
+    let section = Section::new(Some(tr("Tempo")), None);
+    let (time, bpm, update) = tempo_rows(param, *raw_min, *raw_max, guard, on_change);
+    let tap = tap_row(spec);
+    for row in [
+        time.upcast_ref::<gtk::Widget>(),
+        bpm.upcast_ref(),
+        tap.upcast_ref(),
+    ] {
+        row.set_sensitive(writable);
+        section.add(row);
+    }
+    Some((section.root, param.id(), update))
+}
+
+fn minute_divided_by(count: u16) -> u16 {
+    let count = u32::from(count.max(1));
+    u16::try_from((MILLIS_PER_MINUTE + count / 2) / count).unwrap_or(u16::MAX)
+}
+
+fn tempo_rows(
+    param: &'static Param,
+    raw_min: u16,
+    raw_max: u16,
+    guard: &Rc<Cell<bool>>,
+    on_change: &OnChange,
+) -> (adw::SpinRow, adw::SpinRow, Updater) {
+    let time = adw::SpinRow::with_range(f64::from(raw_min), f64::from(raw_max), 1.0);
+    let bpm = adw::SpinRow::with_range(
+        f64::from(minute_divided_by(raw_max)),
+        f64::from(minute_divided_by(raw_min)),
+        1.0,
+    );
+    for (row, title) in [
+        (&time, blocks::pretty_label(param.label())),
+        (&bpm, tr("BPM")),
+    ] {
+        ignore_wheel(row.upcast_ref());
+        row.set_title(&title);
+        row.set_title_lines(1);
+        row.set_subtitle_lines(1);
+        row.set_use_markup(false);
+    }
+    let id = param.id();
+    let time_guard = Rc::clone(guard);
+    let time_callback = Rc::clone(on_change);
+    let shown_bpm = bpm.downgrade();
+    time.connect_value_notify(move |row| {
+        let millis = to_raw(row.value());
+        row.set_subtitle(&param.describe(millis));
+        if time_guard.get() {
+            return;
+        }
+        if let Some(bpm) = shown_bpm.upgrade() {
+            let previous = time_guard.replace(true);
+            bpm.set_value(f64::from(minute_divided_by(millis)));
+            time_guard.set(previous);
+        }
+        time_callback(id, Edit::Continuous(millis));
+    });
+    let bpm_guard = Rc::clone(guard);
+    let bpm_callback = Rc::clone(on_change);
+    let shown_time = time.downgrade();
+    bpm.connect_value_notify(move |row| {
+        if bpm_guard.get() {
+            return;
+        }
+        let beats = to_raw(row.value()).clamp(BPM_ENTRY_MIN, BPM_ENTRY_MAX);
+        let millis = minute_divided_by(beats).max(raw_min).min(raw_max);
+        let previous = bpm_guard.replace(true);
+        row.set_value(f64::from(beats));
+        if let Some(time) = shown_time.upgrade() {
+            time.set_value(f64::from(millis));
+        }
+        bpm_guard.set(previous);
+        bpm_callback(id, Edit::Continuous(millis));
+    });
+    let update_time = time.clone();
+    let update_bpm = bpm.clone();
+    (
+        time,
+        bpm,
+        Box::new(move |millis| {
+            update_time.set_value(f64::from(millis));
+            update_time.set_subtitle(&param.describe(millis));
+            update_bpm.set_value(f64::from(minute_divided_by(millis)));
+        }),
+    )
+}
+
+fn tap_row(spec: &BlockSpec) -> adw::ActionRow {
+    let button = gtk::Button::builder()
+        .label(tr("Tap"))
+        .valign(gtk::Align::Center)
+        .action_name("win.tap-tempo")
+        .action_target(&spec.key.to_variant())
+        .build();
+    let row = adw::ActionRow::builder()
+        .title(tr("Tap Tempo"))
+        .title_lines(1)
+        .use_markup(false)
+        .build();
+    row.add_suffix(&button);
+    row
 }
 
 fn is_switch(options: &[EnumOption]) -> bool {

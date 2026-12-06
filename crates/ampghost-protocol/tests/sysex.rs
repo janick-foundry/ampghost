@@ -2,7 +2,7 @@ use std::error::Error;
 
 use ampghost_protocol::{
     Address, Dt1, Incoming, KATANA_50_MK2, PatchImage, PatchOffset, ProtocolError, Rq1, Size,
-    SysexHeader, checksum, split_messages,
+    SysexHeader, TapTempo, checksum, split_messages,
 };
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -79,13 +79,24 @@ fn split_messages_ignores_noise() {
 }
 
 #[test]
-fn check_write_allows_temp_editor_mode_and_channel_store_only() -> TestResult {
+fn check_write_allows_temp_editor_mode_channel_store_and_tap_only() -> TestResult {
     let profile = &KATANA_50_MK2;
     profile.check_write(&Dt1::new(
         Address::from_parts(0x60, 0x00, 0x00, 0x00),
         [0x41],
     )?)?;
     profile.check_write(&profile.editor_mode_on()?)?;
+    for (tap, address) in [
+        (TapTempo::Delay, Address::from_parts(0x7F, 0x01, 0x01, 0x06)),
+        (
+            TapTempo::Delay2,
+            Address::from_parts(0x7F, 0x01, 0x01, 0x07),
+        ),
+    ] {
+        let packet = Dt1::new(address, [0x00])?;
+        profile.check_write(&packet)?;
+        assert_eq!(profile.tap_packet(tap)?, packet);
+    }
     for row in [1, 2, 5, 6] {
         profile.check_write(&Dt1::new(
             Address::from_parts(0x7F, 0x00, 0x01, 0x04),
@@ -121,6 +132,16 @@ fn check_write_allows_temp_editor_mode_and_channel_store_only() -> TestResult {
             vec![0x00, 0x01],
         ),
         (Address::from_parts(0x7F, 0x01, 0x02, 0x00), vec![0x00]),
+        (Address::from_parts(0x7F, 0x01, 0x01, 0x06), vec![0x01]),
+        (
+            Address::from_parts(0x7F, 0x01, 0x01, 0x06),
+            vec![0x00, 0x00],
+        ),
+        (Address::from_parts(0x7F, 0x01, 0x01, 0x07), vec![0x01]),
+        (Address::from_parts(0x7F, 0x01, 0x01, 0x00), vec![0x00]),
+        (Address::from_parts(0x7F, 0x01, 0x01, 0x04), vec![0x00]),
+        (Address::from_parts(0x7F, 0x01, 0x01, 0x05), vec![0x00]),
+        (Address::from_parts(0x7F, 0x01, 0x01, 0x08), vec![0x00]),
         (
             Address::from_parts(0x7F, 0x00, 0x00, 0x01),
             vec![0x01, 0x00],
@@ -283,6 +304,8 @@ fn mk2_write_frames_stay_byte_identical() -> TestResult {
     let mut packets = profile.full_write_plan(&image)?;
     packets.push(profile.editor_mode_on()?);
     packets.push(profile.editor_mode_off()?);
+    packets.push(profile.tap_packet(TapTempo::Delay)?);
+    packets.push(profile.tap_packet(TapTempo::Delay2)?);
     for packet in &packets {
         let frame = profile.encode_write(packet);
         assert_eq!(frame, mk2_dt1_frame(packet), "{packet}");

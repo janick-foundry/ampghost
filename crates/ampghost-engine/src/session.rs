@@ -4,8 +4,8 @@ use std::time::{Duration, Instant};
 use ampghost_midi::MidiTransport;
 use ampghost_protocol::{
     Channel, DeviceProfile, Dt1, IDENTITY_REQUEST, Identity, Incoming, PatchAssembler, PatchImage,
-    PatchOffset, ProgramChangeMap, ProtocolError, Rq1, parse_current_channel, profile_for,
-    program_change, verify,
+    PatchOffset, ProgramChangeMap, ProtocolError, Rq1, TapTempo, parse_current_channel,
+    profile_for, program_change, verify,
 };
 
 use crate::clock::Clock;
@@ -453,6 +453,11 @@ impl Session {
         self.send_packets(&[profile.editor_mode_on()?])?;
         self.editor_mode = true;
         Ok(())
+    }
+
+    pub(crate) fn tap_tempo(&mut self, tap: TapTempo) -> Result<(), EngineError> {
+        let profile = self.profile()?;
+        self.send_packets(&[profile.tap_packet(tap)?])
     }
 
     pub(crate) fn leave_editor_mode(&mut self) -> Result<bool, EngineError> {

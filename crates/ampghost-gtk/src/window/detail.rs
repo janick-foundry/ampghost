@@ -5,7 +5,7 @@ use adw::prelude::*;
 use ampghost_engine::{Command, ParamWrite};
 use gtk::glib;
 
-use crate::blocks;
+use crate::blocks::{self, TempoSpec};
 use crate::i18n::tr;
 use crate::jobs::Job;
 use crate::params_view::{self, Edit, OnChange, Structure};
@@ -135,6 +135,18 @@ impl Ui {
                 }
             }
         }
+    }
+
+    pub(super) fn tap_tempo(&self, tempo: TempoSpec) {
+        if !self.can_write() || self.is_busy() {
+            return;
+        }
+        if self.pending.borrow_mut().remove(tempo.time_param).is_some() {
+            self.cancel_write_timer(tempo.time_param);
+            tracing::info!(id = tempo.time_param, "tap replaces the unsent time");
+        }
+        tracing::info!(tap = ?tempo.tap, "sending tap");
+        self.send(Command::TapTempo(tempo.tap), Job::TapTempo);
     }
 
     pub(super) fn stage_write(&self, id: &'static str, value: u16) -> bool {
