@@ -83,6 +83,15 @@ Changes made to the derived data
   pedal_fx_position and its label "Postion" was corrected. The table now has 721 parameters.
 * The type-to-group table mod_fx_type_to_sub became type_to_sub with one named group per
   family of types: mod_fx for MOD and FX, pedal_fx for Pedal FX. The schema number is 3.
+* Solo EQ was added from BOSS TONE STUDIO for KATANA MkII 2.1.0 (address_map.js PRM_SOLO_EQ_*
+  in Patch_Mk2V2 and the Solo page): 0F 10 position (Amp In, Amp Out), 0F 11 switch,
+  0F 12 low cut, 0F 13 low gain, 0F 14 mid frequency, 0F 15 mid Q, 0F 16 mid gain,
+  0F 17 high gain, 0F 18 high cut and 0F 19 level, all "bts". Gains and level are raw 0 to 48,
+  shown as -12 to +12 dB in half-decibel steps as in the official editor. Labels follow its
+  Solo page, except that the switch reads Enabled like the switch of a block. The rows keep
+  the address order of the EQ blocks, high gain before high cut, where the official page
+  shows high cut first. The choices are those of the EQ blocks, which the official menus
+  match; high cut choice 10 reads 6.30k as it does there. The table now has 731 parameters.
 * data/official_ranges.json lists the official raw range of every Temporary patch byte
   (60 00 xx xx) from BOSS TONE STUDIO 2.1.0 address_map.js, as page, byte, size, min, max.
   Full patch writes normalise fixed values and reject any other value outside these ranges.

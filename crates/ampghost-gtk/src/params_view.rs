@@ -132,6 +132,17 @@ pub fn build(
         updaters.push((param.id(), update));
     }
     content.append(&details.root);
+    for section in spec.sections {
+        let group = Section::new(Some(tr(section.title)), None);
+        for param in blocks::section_params(table, section) {
+            let label = blocks::pretty_label(param.label());
+            let (row, update) = make_row(param, &label, guard, on_change);
+            row.set_sensitive(structure.writable);
+            group.add(&row);
+            updaters.push((param.id(), update));
+        }
+        content.append(&group.root);
+    }
     let view = ParamsView {
         root,
         structure,

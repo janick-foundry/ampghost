@@ -65,6 +65,12 @@ pub enum Subs {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SectionSpec {
+    pub param_block: &'static str,
+    pub title: &'static str,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BlockSpec {
     pub key: &'static str,
     pub title: &'static str,
@@ -73,6 +79,7 @@ pub struct BlockSpec {
     pub type_param: Option<&'static str>,
     pub select_param: Option<&'static str>,
     pub param_blocks: &'static [&'static str],
+    pub sections: &'static [SectionSpec],
     pub subs: Subs,
     pub icon: &'static str,
     pub category: Category,
@@ -96,6 +103,7 @@ const fn block(
         type_param,
         select_param,
         param_blocks,
+        sections: &[],
         subs: Subs::Shared,
         icon: "ampghost-fx-symbolic",
         category: Category::Other,
@@ -129,7 +137,16 @@ const fn slotted(spec: BlockSpec) -> BlockSpec {
     }
 }
 
+const fn sectioned(spec: BlockSpec, sections: &'static [SectionSpec]) -> BlockSpec {
+    BlockSpec { sections, ..spec }
+}
+
 const MOD_FX_TYPES: &str = "mod_fx";
+
+const SOLO_SECTIONS: [SectionSpec; 1] = [SectionSpec {
+    param_block: "solo_eq",
+    title: "Solo EQ",
+}];
 
 const PEDAL_FX_TYPES: &str = "pedal_fx";
 
@@ -305,14 +322,17 @@ pub static BLOCKS: [BlockSpec; 16] = [
         Category::Other,
     )),
     look(
-        block(
-            "solo",
-            "Solo",
-            None,
-            Some("solo_on_off"),
-            None,
-            None,
-            &["solo"],
+        sectioned(
+            block(
+                "solo",
+                "Solo",
+                None,
+                Some("solo_on_off"),
+                None,
+                None,
+                &["solo"],
+            ),
+            &SOLO_SECTIONS,
         ),
         "ampghost-solo-symbolic",
         Category::Other,
@@ -379,6 +399,14 @@ pub fn check_table(table: &ParamTable) -> anyhow::Result<()> {
                 table.iter().any(|param| param.block() == *name),
                 "block {} lists parameter block {name}, which has no parameters",
                 spec.key
+            );
+        }
+        for section in spec.sections {
+            anyhow::ensure!(
+                table.iter().any(|param| shown_in_section(param, section)),
+                "block {} lists section {}, which has no parameters",
+                spec.key,
+                section.param_block
             );
         }
         if spec.subs != Subs::Shared {
@@ -534,6 +562,17 @@ fn sub_for(table: &ParamTable, spec: &BlockSpec, value: u16) -> Option<String> {
         Subs::Typed(family) => table.sub_for_type(family, value).map(str::to_owned),
         Subs::Slot => Some((u32::from(value) + 1).to_string()),
     }
+}
+
+fn shown_in_section(param: &Param, section: &SectionSpec) -> bool {
+    param.area() == Area::Patch && !param.is_hidden() && param.block() == section.param_block
+}
+
+pub fn section_params(table: &'static ParamTable, section: &SectionSpec) -> Vec<&'static Param> {
+    table
+        .iter()
+        .filter(|param| shown_in_section(param, section))
+        .collect()
 }
 
 pub fn block_params(
