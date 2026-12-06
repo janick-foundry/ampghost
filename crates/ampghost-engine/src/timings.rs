@@ -19,7 +19,7 @@ pub struct Timings {
     pub backup_timeout: Duration,
     pub store_quiet: Duration,
     pub store_quiet_limit: Duration,
-    pub store_echo_timeout: Duration,
+    pub command_echo_timeout: Duration,
 }
 
 impl Default for Timings {
@@ -42,7 +42,7 @@ impl Default for Timings {
             backup_timeout: Duration::from_secs(5),
             store_quiet: Duration::from_millis(300),
             store_quiet_limit: Duration::from_secs(5),
-            store_echo_timeout: Duration::from_secs(15),
+            command_echo_timeout: Duration::from_secs(15),
         }
     }
 }

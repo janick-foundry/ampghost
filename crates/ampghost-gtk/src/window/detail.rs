@@ -2,13 +2,14 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use adw::prelude::*;
-use ampghost_engine::{Command, ParamWrite};
+use ampghost_engine::{Command, EngineError, ParamWrite};
 use gtk::glib;
 
 use crate::blocks::{self, TempoSpec};
-use crate::i18n::tr;
+use crate::i18n::{tr, trf};
 use crate::jobs::Job;
 use crate::params_view::{self, Edit, OnChange, Structure};
+use crate::report;
 
 use super::Ui;
 use super::chain::ROW_INSET;
@@ -147,6 +148,14 @@ impl Ui {
         }
         tracing::info!(tap = ?tempo.tap, "sending tap");
         self.send(Command::TapTempo(tempo.tap), Job::TapTempo);
+    }
+
+    pub(super) fn on_tap_failed(&self, error: &EngineError) {
+        self.toast(&trf(
+            "Could not send the tap: {error}",
+            &[("error", &report::chain(error))],
+        ));
+        self.send(Command::ReadTemp, Job::ReadTemp);
     }
 
     pub(super) fn stage_write(&self, id: &'static str, value: u16) -> bool {

@@ -430,6 +430,25 @@ pub fn resolve_conflict(
     dialog.present(Some(parent));
 }
 
+pub fn confirm_clear(parent: &impl IsA<gtk::Widget>, on_yes: impl Fn() + 'static) {
+    let dialog = adw::AlertDialog::new(
+        Some(&tr("Clear Sound?")),
+        Some(&tr(
+            "The current sound is reset to the default. Channels stored in the amp are not changed.",
+        )),
+    );
+    dialog.add_responses(&[("cancel", &tr("Cancel")), ("clear", &tr("Clear"))]);
+    dialog.set_response_appearance("clear", adw::ResponseAppearance::Destructive);
+    dialog.set_default_response(Some("cancel"));
+    dialog.set_close_response("cancel");
+    dialog.connect_response(None, move |_, response| {
+        if response == "clear" {
+            on_yes();
+        }
+    });
+    dialog.present(Some(parent));
+}
+
 pub fn confirm_delete(parent: &impl IsA<gtk::Widget>, name: &str, on_yes: impl Fn() + 'static) {
     let dialog = adw::AlertDialog::new(
         Some(&trf("Delete “{name}”?", &[("name", name)])),

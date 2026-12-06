@@ -50,6 +50,7 @@ pub enum Command {
     WriteParams(Vec<ParamWrite>),
     WriteChain(u8),
     TapTempo(TapTempo),
+    ClearTemp,
     SwitchChannel(Channel),
     BackupTemp {
         key: String,
@@ -296,6 +297,10 @@ pub enum Event {
     WriteVerified(WriteOutcome),
     ChainWritten(ChainOutcome),
     TempoTapped,
+    TempCleared {
+        key: String,
+        image: PatchImage,
+    },
     ChannelSwitched(SwitchOutcome),
     BackupSaved {
         key: String,

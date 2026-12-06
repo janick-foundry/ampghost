@@ -3,8 +3,8 @@ use std::time::{Duration, Instant};
 
 use ampghost_midi::MidiTransport;
 use ampghost_protocol::{
-    Channel, DeviceProfile, Dt1, IDENTITY_REQUEST, Identity, Incoming, PatchAssembler, PatchImage,
-    PatchOffset, ProgramChangeMap, ProtocolError, Rq1, TapTempo, parse_current_channel,
+    Address, Channel, DeviceProfile, Dt1, IDENTITY_REQUEST, Identity, Incoming, PatchAssembler,
+    PatchImage, PatchOffset, ProgramChangeMap, ProtocolError, Rq1, TapTempo, parse_current_channel,
     profile_for, program_change, verify,
 };
 
@@ -534,31 +534,61 @@ impl Session {
         tracing::info!(%channel, %packet, "storing temp to channel, sent once");
         self.transport.send(&profile.encode_write(&packet))?;
         self.hold_off_program_change();
+        let echo = self.wait_for_echo(packet.address())?;
+        if let Some((reply, waited)) = &echo {
+            tracing::info!(%channel, %reply, millis = waited.as_millis(), "store echo");
+            self.collect_dump()?;
+        } else {
+            tracing::warn!(%channel, "no store echo from the Katana");
+        }
+        self.track_unsolicited();
+        Ok(echo.is_some())
+    }
+
+    pub(crate) fn clear_temp(
+        &mut self,
+        sink: &mut dyn FnMut(Event),
+    ) -> Result<PatchImage, EngineError> {
+        let profile = self.profile()?;
+        let packet = profile.clear_packet()?;
+        if !self.editor_mode {
+            sink(Event::Progress(Stage::EditorMode));
+            self.enter_editor_mode()?;
+            tracing::info!("editor mode turned on, waiting for the temp dump to end");
+            self.drain_until_quiet()?;
+        }
+        self.wait_for_program_change(&mut |_| {})?;
+        tracing::info!(%packet, "clearing temp, sent once");
+        self.transport.send(&profile.encode_write(&packet))?;
+        self.temp = None;
+        self.hold_off_program_change();
+        let Some((reply, waited)) = self.wait_for_echo(packet.address())? else {
+            tracing::warn!("no clear echo from the Katana");
+            return Err(EngineError::ClearNotConfirmed);
+        };
+        tracing::info!(%reply, millis = waited.as_millis(), "clear echo");
+        self.collect_dump()?;
+        sink(Event::Progress(Stage::ReadingTemp));
+        self.read_temp()
+    }
+
+    fn wait_for_echo(&mut self, address: Address) -> Result<Option<(Dt1, Duration)>, EngineError> {
         let started = self.clock.now();
-        let deadline = started + self.timings.store_echo_timeout;
-        let mut echoed = false;
+        let deadline = started + self.timings.command_echo_timeout;
         while let Some(message) = self.next_message(deadline)? {
             match message {
-                Incoming::Dt1(reply) if reply.address() == packet.address() => {
-                    let millis = self.clock.now().duration_since(started).as_millis();
-                    tracing::info!(%channel, %reply, millis, "store echo");
-                    echoed = true;
-                    break;
+                Incoming::Dt1(reply) if reply.address() == address => {
+                    let waited = self.clock.now().duration_since(started);
+                    return Ok(Some((reply, waited)));
                 }
                 Incoming::Dt1(other) => self.unsolicited.push(other),
                 _ => {}
             }
         }
-        if echoed {
-            self.collect_store_dump()?;
-        } else {
-            tracing::warn!(%channel, "no store echo from the Katana");
-        }
-        self.track_unsolicited();
-        Ok(echoed)
+        Ok(None)
     }
 
-    fn collect_store_dump(&mut self) -> Result<(), EngineError> {
+    fn collect_dump(&mut self) -> Result<(), EngineError> {
         let limit = self.clock.now() + self.timings.dump_limit;
         let mut absorbed = 0_usize;
         loop {
@@ -572,7 +602,7 @@ impl Session {
                 Some(_) => {}
             }
         }
-        tracing::info!(absorbed, "store dump collected");
+        tracing::info!(absorbed, "dump collected");
         Ok(())
     }
 

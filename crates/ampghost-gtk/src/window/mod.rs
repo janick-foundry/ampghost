@@ -147,6 +147,15 @@ fn install_actions(app: &adw::Application, ui: &Rc<Ui>) {
         Box::new(|ui| ui.send(Command::Detect, Job::Detect)),
     );
     simple("save-to-channel", Box::new(Ui::prompt_save_to_channel));
+    simple("clear-sound", Box::new(Ui::prompt_clear_sound));
+    let undo_clear = gio::SimpleAction::new("undo-clear", Some(glib::VariantTy::STRING));
+    let undo_clear_ui = Rc::clone(ui);
+    undo_clear.connect_activate(move |_, parameter| {
+        if let Some(key) = parameter.and_then(glib::Variant::get::<String>) {
+            undo_clear_ui.undo_clear(key);
+        }
+    });
+    ui.window.add_action(&undo_clear);
     let show_backup = gio::SimpleAction::new("show-backup", Some(glib::VariantTy::STRING));
     let show_ui = Rc::clone(ui);
     show_backup.connect_activate(move |_, parameter| {
@@ -222,6 +231,7 @@ fn main_menu() -> gio::Menu {
     let amp = gio::Menu::new();
     amp.append(Some(&tr("Reload From Amp")), Some("win.reload"));
     amp.append(Some(&tr("Reconnect")), Some("win.reconnect"));
+    amp.append(Some(&tr("Clear Sound…")), Some("win.clear-sound"));
     menu.append_section(None, &amp);
     let files = gio::Menu::new();
     files.append(Some(&tr("Back Up Amp…")), Some("win.backup-amp"));
@@ -460,13 +470,8 @@ impl Ui {
                     tracing::info!(%key, "temp backed up");
                 }
             }
-            Event::Restored { key, outcome } => {
-                self.set_clean_image(outcome.image);
-                tracing::info!(%key, "restored to temp");
-                if job == Some(Job::RestoreTone) {
-                    self.toast(&tr("Put back the sound from before the import"));
-                }
-            }
+            Event::Restored { key, outcome } => self.on_restored(job.as_ref(), &key, outcome),
+            Event::TempCleared { key, image } => self.on_cleared(&key, image),
             Event::PresetsSaved { names } => self.on_batch_saved(job.as_ref(), names.len()),
             Event::PresetSaved { name, .. } => self.on_saved(job.as_ref(), &name),
             Event::PresetEdited { replaced, .. } => self.on_preset_edited(replaced),
@@ -732,13 +737,10 @@ impl Ui {
                 self.model.borrow_mut().pending_switch = None;
                 self.toast(&report::chain(error));
             }
-            (Some(Job::TapTempo), _) => {
-                self.toast(&trf(
-                    "Could not send the tap: {error}",
-                    &[("error", &report::chain(error))],
-                ));
-                self.send(Command::ReadTemp, Job::ReadTemp);
+            (Some(job @ (Job::ClearSound | Job::UndoClear)), _) => {
+                self.on_clear_failed(&job, error);
             }
+            (Some(Job::TapTempo), _) => self.on_tap_failed(error),
             _ => self.toast(&report::chain(error)),
         }
     }
@@ -1019,7 +1021,13 @@ impl Ui {
                 action.set_enabled(enabled);
             }
         }
-        for name in ["save-preset", "reload", "tap-tempo"] {
+        for name in [
+            "save-preset",
+            "reload",
+            "tap-tempo",
+            "clear-sound",
+            "undo-clear",
+        ] {
             if let Some(action) = self
                 .window
                 .lookup_action(name)

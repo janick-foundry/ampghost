@@ -195,7 +195,10 @@ impl Engine {
     }
 
     pub fn handle(&mut self, command: Command, sink: &mut dyn FnMut(Event)) {
-        let follow = !matches!(command, Command::Detect | Command::SwitchChannel(_));
+        let follow = !matches!(
+            command,
+            Command::Detect | Command::SwitchChannel(_) | Command::ClearTemp
+        );
         let detect = matches!(command, Command::Detect);
         if detect {
             self.lost = false;
@@ -294,6 +297,7 @@ impl Engine {
                 self.write_chain(pattern, sink).map(Event::ChainWritten)
             }
             Command::TapTempo(tap) => self.session()?.tap_tempo(tap).map(|()| Event::TempoTapped),
+            Command::ClearTemp => self.clear_temp(sink),
             Command::SwitchChannel(channel) => self
                 .switch_channel(channel, sink)
                 .map(Event::ChannelSwitched),
@@ -600,6 +604,26 @@ impl Engine {
         let bytes = encode_syx(&image, profile.format)?;
         self.backups.write(&key, &bytes)?;
         Ok(Event::BackupSaved { key, image })
+    }
+
+    fn clear_temp(&mut self, sink: &mut dyn FnMut(Event)) -> Result<Event, EngineError> {
+        let stamp: String = self
+            .clock
+            .timestamp()
+            .chars()
+            .filter(char::is_ascii_alphanumeric)
+            .collect();
+        let key = format!("auto-before-clear-{stamp}.syx");
+        validate_key(&key)?;
+        sink(Event::Progress(Stage::BackingUpTemp));
+        let session = self.session()?;
+        let profile = session.profile()?;
+        let current = session.known_temp().ok_or(EngineError::TempUnknown)?;
+        let bytes = encode_syx(&current, profile.format)?;
+        self.backups.write(&key, &bytes)?;
+        tracing::info!(%key, "temp backed up before clearing");
+        let image = self.session()?.clear_temp(sink)?;
+        Ok(Event::TempCleared { key, image })
     }
 
     fn switch_channel(

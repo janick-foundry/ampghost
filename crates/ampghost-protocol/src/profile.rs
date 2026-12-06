@@ -38,6 +38,7 @@ pub struct DeviceProfile {
     pub patch_write: Address,
     pub delay_tap: Address,
     pub delay2_tap: Address,
+    pub temp_clear: Address,
     pub channels: &'static [Channel],
     pub channel_rows: &'static [ChannelRow],
     pub verify_rules: VerifyRules,
@@ -143,6 +144,12 @@ impl DeviceProfile {
         Ok(packet)
     }
 
+    pub fn clear_packet(&self) -> Result<Dt1, ProtocolError> {
+        let packet = Dt1::new(self.temp_clear, [TEMP_CLEAR])?;
+        self.check_write(&packet)?;
+        Ok(packet)
+    }
+
     pub fn full_write_plan(&self, image: &PatchImage) -> Result<Vec<Dt1>, ProtocolError> {
         let packets = plan_full_write(image, self.format.temp_patch, &self.write_order)?;
         self.checked(packets)
@@ -228,6 +235,12 @@ impl DeviceProfile {
                 _ => Err(forbidden()),
             };
         }
+        if packet.address() == self.temp_clear {
+            return match packet.data() {
+                [TEMP_CLEAR] => Ok(()),
+                _ => Err(forbidden()),
+            };
+        }
         let start = packet
             .address()
             .distance_from(self.format.temp_patch)
@@ -258,6 +271,7 @@ const EDITOR_MODE_OFF: u8 = 0x00;
 const EDITOR_MODE_ON: u8 = 0x01;
 const STORE_BANK: u8 = 0x00;
 const TAP_PRESS: u8 = 0x00;
+const TEMP_CLEAR: u8 = 0x00;
 
 const MK2_STORED_STATUS: [Span; 1] = [Span::between(
     PatchOffset::new(0x06, 0x50),
@@ -278,6 +292,7 @@ const MK2_EDITOR_MODE: Address = Address::from_parts(0x7F, 0x00, 0x00, 0x01);
 const MK2_PATCH_WRITE: Address = Address::from_parts(0x7F, 0x00, 0x01, 0x04);
 const MK2_DELAY_TAP: Address = Address::from_parts(0x7F, 0x01, 0x01, 0x06);
 const MK2_DELAY2_TAP: Address = Address::from_parts(0x7F, 0x01, 0x01, 0x07);
+const MK2_TEMP_CLEAR: Address = Address::from_parts(0x7F, 0x01, 0x00, 0x03);
 const MK2_CHAIN_PATTERN: PatchOffset = PatchOffset::new(0x06, 0x20);
 const MK2_STORED_PATCH_SLOTS: u8 = 9;
 const MK2_STORED_PATCH_PAGE: u8 = 0x10;
@@ -428,6 +443,7 @@ pub static KATANA_50_MK2: DeviceProfile = DeviceProfile {
     patch_write: MK2_PATCH_WRITE,
     delay_tap: MK2_DELAY_TAP,
     delay2_tap: MK2_DELAY2_TAP,
+    temp_clear: MK2_TEMP_CLEAR,
     channels: &[
         Channel::Panel,
         Channel::A1,
@@ -463,6 +479,7 @@ pub static KATANA_HEAD_MK2: DeviceProfile = DeviceProfile {
     patch_write: MK2_PATCH_WRITE,
     delay_tap: MK2_DELAY_TAP,
     delay2_tap: MK2_DELAY2_TAP,
+    temp_clear: MK2_TEMP_CLEAR,
     channels: &MK2_EIGHT_CHANNELS,
     channel_rows: &MK2_EIGHT_CHANNEL_ROWS,
     verify_rules: MK2_VERIFY_RULES,
@@ -492,6 +509,7 @@ pub static KATANA_100_MK2: DeviceProfile = DeviceProfile {
     patch_write: MK2_PATCH_WRITE,
     delay_tap: MK2_DELAY_TAP,
     delay2_tap: MK2_DELAY2_TAP,
+    temp_clear: MK2_TEMP_CLEAR,
     channels: &MK2_EIGHT_CHANNELS,
     channel_rows: &MK2_EIGHT_CHANNEL_ROWS,
     verify_rules: MK2_VERIFY_RULES,
@@ -521,6 +539,7 @@ pub static KATANA_100_212_MK2: DeviceProfile = DeviceProfile {
     patch_write: MK2_PATCH_WRITE,
     delay_tap: MK2_DELAY_TAP,
     delay2_tap: MK2_DELAY2_TAP,
+    temp_clear: MK2_TEMP_CLEAR,
     channels: &MK2_EIGHT_CHANNELS,
     channel_rows: &MK2_EIGHT_CHANNEL_ROWS,
     verify_rules: MK2_VERIFY_RULES,
@@ -550,6 +569,7 @@ pub static KATANA_ARTIST_MK2: DeviceProfile = DeviceProfile {
     patch_write: MK2_PATCH_WRITE,
     delay_tap: MK2_DELAY_TAP,
     delay2_tap: MK2_DELAY2_TAP,
+    temp_clear: MK2_TEMP_CLEAR,
     channels: &MK2_EIGHT_CHANNELS,
     channel_rows: &MK2_EIGHT_CHANNEL_ROWS,
     verify_rules: MK2_VERIFY_RULES,
@@ -579,6 +599,7 @@ pub static KATANA_50_EX_MK2: DeviceProfile = DeviceProfile {
     patch_write: MK2_PATCH_WRITE,
     delay_tap: MK2_DELAY_TAP,
     delay2_tap: MK2_DELAY2_TAP,
+    temp_clear: MK2_TEMP_CLEAR,
     channels: &MK2_EIGHT_CHANNELS,
     channel_rows: &MK2_EIGHT_CHANNEL_ROWS,
     verify_rules: MK2_VERIFY_RULES,
@@ -608,6 +629,7 @@ pub static KATANA_ARTIST_HEAD_MK2: DeviceProfile = DeviceProfile {
     patch_write: MK2_PATCH_WRITE,
     delay_tap: MK2_DELAY_TAP,
     delay2_tap: MK2_DELAY2_TAP,
+    temp_clear: MK2_TEMP_CLEAR,
     channels: &MK2_EIGHT_CHANNELS,
     channel_rows: &MK2_EIGHT_CHANNEL_ROWS,
     verify_rules: MK2_VERIFY_RULES,

@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use adw::prelude::*;
-use ampghost_engine::{Command, ImportedPreset};
+use ampghost_engine::{Command, EngineError, ImportedPreset, WriteOutcome};
 use ampghost_protocol::PatchImage;
 use ampghost_store::{FullBackup, TSL_MAX_PATCHES};
 use anyhow::Result;
@@ -102,6 +102,75 @@ impl Ui {
                 self.send(Command::WriteTemp(image), Job::SendTone(name));
             }
         }
+    }
+
+    pub(super) fn prompt_clear_sound(self: &Rc<Self>) {
+        if !self.can_write() || self.is_busy() {
+            return;
+        }
+        let ui = Rc::clone(self);
+        dialogs::confirm_clear(&self.window, move || {
+            if !ui.can_write() || ui.is_busy() {
+                ui.toast(&tr("The amp is busy, try again"));
+                return;
+            }
+            ui.drop_pending_writes("clearing the sound");
+            ui.send(Command::ClearTemp, Job::ClearSound);
+        });
+    }
+
+    pub(super) fn on_cleared(&self, key: &str, image: PatchImage) {
+        self.set_image(image);
+        tracing::info!(%key, "temp cleared");
+        let title = tr("Sound cleared");
+        self.window
+            .upcast_ref::<gtk::Widget>()
+            .announce(&title, gtk::AccessibleAnnouncementPriority::Medium);
+        let toast = adw::Toast::builder()
+            .title(&title)
+            .use_markup(false)
+            .button_label(tr("Undo"))
+            .action_name("win.undo-clear")
+            .action_target(&key.to_variant())
+            .timeout(10)
+            .build();
+        self.toasts.add_toast(toast);
+    }
+
+    pub(super) fn undo_clear(&self, key: String) {
+        if !self.can_write() || self.is_busy() {
+            return;
+        }
+        self.drop_pending_writes("undoing the clear");
+        self.send(Command::RestoreBackup { key }, Job::UndoClear);
+    }
+
+    pub(super) fn on_restored(&self, job: Option<&Job>, key: &str, outcome: WriteOutcome) {
+        if job == Some(&Job::UndoClear) {
+            self.set_image(outcome.image);
+        } else {
+            self.set_clean_image(outcome.image);
+        }
+        tracing::info!(%key, "restored to temp");
+        if job == Some(&Job::RestoreTone) {
+            self.toast(&tr("Put back the sound from before the import"));
+        }
+    }
+
+    pub(super) fn on_clear_failed(&self, job: &Job, error: &EngineError) {
+        let text = if *job == Job::UndoClear {
+            trf(
+                "Could not put the sound back: {error}",
+                &[("error", &report::chain(error))],
+            )
+        } else {
+            trf(
+                "Could not clear the sound: {error}",
+                &[("error", &report::chain(error))],
+            )
+        };
+        self.toast(&text);
+        self.send(Command::ReadTemp, Job::ReadTemp);
     }
 
     pub(super) fn file_filter(name: &str, suffix: &str) -> (gio::ListStore, gtk::FileFilter) {

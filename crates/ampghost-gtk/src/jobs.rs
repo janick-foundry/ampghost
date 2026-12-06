@@ -21,6 +21,8 @@ pub enum Job {
         undo: bool,
     },
     TapTempo,
+    ClearSound,
+    UndoClear,
     Switch(Channel),
     Backup(FollowUp),
     SavePreset,
@@ -77,7 +79,8 @@ impl Job {
             Self::BackupAmp(_) => tr("Backing up amp…"),
             Self::SaveTone(name) => trf("Saving “{name}”…", &[("name", name)]),
             Self::SaveTones { .. } => tr("Saving presets…"),
-            Self::RestoreTone => tr("Putting back the previous sound…"),
+            Self::RestoreTone | Self::UndoClear => tr("Putting back the previous sound…"),
+            Self::ClearSound => tr("Clearing sound…"),
             Self::SendTone(name) => trf("Sending “{name}” to temp…", &[("name", name)]),
             Self::ExportPresets(_) => tr("Exporting presets…"),
             Self::ReadStoredName(channel) => {

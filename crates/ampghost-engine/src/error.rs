@@ -55,6 +55,8 @@ pub enum EngineError {
     TempUnknown,
     #[error("the sound on the Katana changed after the save was confirmed")]
     SoundChanged,
+    #[error("the Katana did not confirm clearing the sound")]
+    ClearNotConfirmed,
     #[error("engine thread is not running")]
     Stopped,
 }

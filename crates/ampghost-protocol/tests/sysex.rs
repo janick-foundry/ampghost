@@ -79,7 +79,7 @@ fn split_messages_ignores_noise() {
 }
 
 #[test]
-fn check_write_allows_temp_editor_mode_channel_store_and_tap_only() -> TestResult {
+fn check_write_allows_temp_editor_mode_channel_store_tap_and_clear_only() -> TestResult {
     let profile = &KATANA_50_MK2;
     profile.check_write(&Dt1::new(
         Address::from_parts(0x60, 0x00, 0x00, 0x00),
@@ -97,6 +97,9 @@ fn check_write_allows_temp_editor_mode_channel_store_and_tap_only() -> TestResul
         profile.check_write(&packet)?;
         assert_eq!(profile.tap_packet(tap)?, packet);
     }
+    let clear = Dt1::new(Address::from_parts(0x7F, 0x01, 0x00, 0x03), [0x00])?;
+    profile.check_write(&clear)?;
+    assert_eq!(profile.clear_packet()?, clear);
     for row in [1, 2, 5, 6] {
         profile.check_write(&Dt1::new(
             Address::from_parts(0x7F, 0x00, 0x01, 0x04),
@@ -131,6 +134,13 @@ fn check_write_allows_temp_editor_mode_channel_store_and_tap_only() -> TestResul
             Address::from_parts(0x7F, 0x01, 0x00, 0x03),
             vec![0x00, 0x01],
         ),
+        (Address::from_parts(0x7F, 0x01, 0x00, 0x03), vec![0x01]),
+        (
+            Address::from_parts(0x7F, 0x01, 0x00, 0x03),
+            vec![0x00, 0x00],
+        ),
+        (Address::from_parts(0x7F, 0x01, 0x00, 0x02), vec![0x00]),
+        (Address::from_parts(0x7F, 0x01, 0x00, 0x04), vec![0x00]),
         (Address::from_parts(0x7F, 0x01, 0x02, 0x00), vec![0x00]),
         (Address::from_parts(0x7F, 0x01, 0x01, 0x06), vec![0x01]),
         (
@@ -306,6 +316,7 @@ fn mk2_write_frames_stay_byte_identical() -> TestResult {
     packets.push(profile.editor_mode_off()?);
     packets.push(profile.tap_packet(TapTempo::Delay)?);
     packets.push(profile.tap_packet(TapTempo::Delay2)?);
+    packets.push(profile.clear_packet()?);
     for packet in &packets {
         let frame = profile.encode_write(packet);
         assert_eq!(frame, mk2_dt1_frame(packet), "{packet}");
