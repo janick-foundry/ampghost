@@ -447,6 +447,10 @@ impl Ui {
     }
 
     fn announce(&self, text: &str) {
+        if cfg!(windows) {
+            tracing::debug!(text, "GTK cannot announce to screen readers on Windows");
+            return;
+        }
         self.window
             .upcast_ref::<gtk::Widget>()
             .announce(text, gtk::AccessibleAnnouncementPriority::Medium);
