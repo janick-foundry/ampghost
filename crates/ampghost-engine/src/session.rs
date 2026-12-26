@@ -20,6 +20,7 @@ pub(crate) struct Session {
     device: DeviceInfo,
     unsolicited: Vec<Dt1>,
     program_change_ready: Option<Instant>,
+    temp_sent_by_amp: bool,
     editor_mode: bool,
     temp: Option<PatchImage>,
 }
@@ -55,6 +56,7 @@ impl Session {
                     },
                     unsolicited: Vec::new(),
                     program_change_ready: None,
+                    temp_sent_by_amp: false,
                     editor_mode: false,
                     temp: None,
                 });
@@ -361,6 +363,7 @@ impl Session {
         if let Ok(temp) = assembler.finish() {
             tracing::info!(%channel, "temp taken from the amp's own dump");
             self.temp = Some(temp.clone());
+            self.temp_sent_by_amp = true;
             return Ok(Some(AmpSwitch {
                 channel,
                 temp,
@@ -434,6 +437,7 @@ impl Session {
 
     fn hold_off_program_change(&mut self) {
         self.program_change_ready = Some(self.clock.now() + self.timings.program_change_holdoff);
+        self.temp_sent_by_amp = false;
     }
 
     fn wait_for_program_change(&mut self, sink: &mut dyn FnMut(Event)) -> Result<(), EngineError> {
@@ -726,7 +730,7 @@ impl Session {
         tracing::info!(%channel, program, "program change map");
         let mut actual = None;
         for attempt in 1..=self.timings.channel_attempts {
-            if attempt > 1 {
+            if !self.temp_sent_by_amp {
                 self.wait_for_program_change(sink)?;
             }
             sink(Event::Progress(Stage::ProgramChange { program, attempt }));
@@ -743,6 +747,7 @@ impl Session {
                 self.hold_off_program_change();
                 self.discard_superseded(profile.read_temp_request());
                 self.temp = Some(temp.clone());
+                self.temp_sent_by_amp = true;
                 return Ok(SwitchOutcome {
                     channel,
                     program,
@@ -802,7 +807,6 @@ impl Session {
         self.transport.send(&program_change(program))?;
         self.hold_off_program_change();
         self.drain(self.timings.channel_settle)?;
-        self.wait_for_program_change(sink)?;
         let mut outcome = self.switch_channel(channel, sink)?;
         outcome.reloaded = true;
         Ok(outcome)
