@@ -606,6 +606,7 @@ impl Session {
         writes: &[Dt1],
         sink: &mut dyn FnMut(Event),
     ) -> Result<bool, EngineError> {
+        let visit = self.visit();
         let profile = self.profile()?;
         let packet = profile.store_packet(channel)?;
         for write in writes.iter().chain([&packet]) {
@@ -621,11 +622,14 @@ impl Session {
         sink(Event::Progress(Stage::Writing {
             packets: writes.len(),
         }));
+        self.check_same_visit(visit)?;
         for write in writes {
             tracing::debug!(%write, "write");
             self.transport.send(&profile.encode_write(write))?;
             self.track_temp(write);
             self.drain(self.timings.packet_gap)?;
+            self.check_same_visit(visit)
+                .map_err(EngineError::into_overwritten)?;
         }
         sink(Event::Progress(Stage::StoringChannel { channel }));
         tracing::info!(%channel, %packet, "storing temp to channel, sent once");

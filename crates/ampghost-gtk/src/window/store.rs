@@ -480,7 +480,7 @@ impl Ui {
         );
     }
 
-    pub(super) fn requested_save(&self) -> Option<Channel> {
+    fn requested_save(&self) -> Option<Channel> {
         self.progress
             .borrow()
             .as_ref()
@@ -503,9 +503,7 @@ impl Ui {
             return;
         }
         if self.model.borrow().channel != Some(channel) {
-            self.abandon_save(&tr(
-                "The channel changed on the Katana, nothing was written",
-            ));
+            self.on_save_overtaken(channel);
             return;
         }
         let shown = self.model.borrow().image.clone();
@@ -551,6 +549,52 @@ impl Ui {
         );
     }
 
+    pub(super) fn on_store_overtaken(self: &Rc<Self>, job: Option<&Job>) {
+        self.model.borrow_mut().storing = None;
+        match job {
+            Some(Job::BackupChannel { channel, .. } | Job::StoreChannel(channel)) => {
+                self.on_save_overtaken(*channel);
+            }
+            Some(Job::RestoreChannel(channel)) => self.on_restore_overtaken(*channel),
+            _ => {
+                if let Some(channel) = self.requested_save() {
+                    self.on_save_overtaken(channel);
+                }
+            }
+        }
+    }
+
+    fn on_save_overtaken(&self, channel: Channel) {
+        self.abandon_save(&trf(
+            "The channel changed on the Katana, nothing was saved to {channel}",
+            &[("channel", channel.label())],
+        ));
+    }
+
+    fn on_restore_overtaken(self: &Rc<Self>, channel: Channel) {
+        let pending = self
+            .progress
+            .borrow()
+            .as_ref()
+            .and_then(|progress| progress.pending.take());
+        let mut actions = vec![Action::Close];
+        if let Some(pending) = pending {
+            actions.push(Action::ShowBackup(pending.backup.clone()));
+            actions.push(Action::Restore {
+                pending,
+                highlighted: false,
+            });
+        }
+        self.progress_result(
+            &tr("Restore Failed"),
+            &trf(
+                "The channel changed on the Katana before {channel} was restored. {channel} was not changed and keeps the saved sound.",
+                &[("channel", channel.label())],
+            ),
+            actions,
+        );
+    }
+
     fn on_save_cancelled(&self, channel: Channel) {
         self.abandon_save(&trf(
             "Save to {channel} cancelled, nothing was written",
@@ -558,7 +602,7 @@ impl Ui {
         ));
     }
 
-    pub(super) fn abandon_save(&self, reason: &str) {
+    fn abandon_save(&self, reason: &str) {
         tracing::info!(reason, "save to channel abandoned");
         self.close_progress();
         self.toast(reason);
@@ -600,9 +644,7 @@ impl Ui {
             return;
         }
         if self.model.borrow().channel != Some(channel) {
-            self.abandon_save(&tr(
-                "The channel changed on the Katana, nothing was written",
-            ));
+            self.on_save_overtaken(channel);
             return;
         }
         if !self.can_write() {
@@ -961,6 +1003,10 @@ impl Ui {
         job: Option<&Job>,
         error: &EngineError,
     ) {
+        if matches!(error, EngineError::SoundChanged) && self.channel() != Some(channel) {
+            self.on_save_overtaken(channel);
+            return;
+        }
         let gone = error.is_disconnect();
         let restoring = matches!(job, Some(Job::RestoreChannel(_)));
         let label = channel.label();
@@ -1111,6 +1157,7 @@ impl Ui {
         );
         let progress = Progress::new(self, Origin::Restore, channel, &title);
         *progress.backup.borrow_mut() = Some(pending.backup.clone());
+        *progress.pending.borrow_mut() = Some(pending.clone());
         *self.progress.borrow_mut() = Some(progress);
         self.send(
             Command::RestoreChannel {
