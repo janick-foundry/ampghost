@@ -264,10 +264,10 @@ impl Ui {
                 "The channel changed on the Katana, nothing was written",
             ));
         }
-        if let EngineError::ChannelOverwritten { current, .. } = *error
-            && self.channel() == Some(current)
+        if matches!(error, EngineError::ChannelOverwritten { .. })
+            && let Some(channel) = self.channel()
         {
-            self.send(Command::SwitchChannel(current), Job::Switch(current));
+            self.send(Command::ReloadChannel(channel), Job::Switch(channel));
         }
     }
 

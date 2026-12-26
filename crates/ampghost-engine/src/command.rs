@@ -63,6 +63,7 @@ pub enum Command {
         channel: Option<Channel>,
     },
     SwitchChannel(Channel),
+    ReloadChannel(Channel),
     BackupTemp {
         key: String,
         channel: Option<Channel>,

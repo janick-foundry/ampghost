@@ -23,6 +23,7 @@ pub(crate) struct Session {
     temp_sent_by_amp: bool,
     editor_mode: bool,
     channel: Option<Channel>,
+    channel_changes: u32,
     temp: Option<PatchImage>,
 }
 
@@ -60,6 +61,7 @@ impl Session {
                     temp_sent_by_amp: false,
                     editor_mode: false,
                     channel: None,
+                    channel_changes: 0,
                     temp: None,
                 });
             }
@@ -84,6 +86,11 @@ impl Session {
         self.channel
     }
 
+    pub(crate) fn listen_for_switch(&mut self, channel: Channel) -> Result<(), EngineError> {
+        self.drain(self.timings.pre_request_drain)?;
+        self.check_still_on(Some(channel))
+    }
+
     fn check_still_on(&self, channel: Option<Channel>) -> Result<(), EngineError> {
         match (channel, self.channel) {
             (Some(left), Some(current)) if left != current => {
@@ -102,7 +109,11 @@ impl Session {
         if let Incoming::Dt1(packet) = &message
             && packet.address() == profile.current_channel
         {
-            self.channel = parse_current_channel(packet.data()).ok();
+            let announced = parse_current_channel(packet.data()).ok();
+            if announced != self.channel {
+                self.channel = announced;
+                self.channel_changes = self.channel_changes.wrapping_add(1);
+            }
         }
         Ok(message)
     }
@@ -462,9 +473,8 @@ impl Session {
             tracing::debug!(%packet, "write");
             self.transport.send(&profile.encode_write(packet))?;
             self.drain(self.timings.packet_gap)?;
-            if let Err(EngineError::ChannelLeft { left, current }) = self.check_still_on(channel) {
-                return Err(EngineError::ChannelOverwritten { left, current });
-            }
+            self.check_still_on(channel)
+                .map_err(EngineError::into_overwritten)?;
         }
         self.hold_off_program_change();
         Ok(())
@@ -769,13 +779,17 @@ impl Session {
         let map = self.read_program_change_map()?;
         let program = map.program(channel);
         tracing::info!(%channel, program, "program change map");
-        let from = self.channel;
+        let (from, changes) = (self.channel, self.channel_changes);
         let mut actual = None;
         for attempt in 1..=self.timings.channel_attempts {
             if !self.temp_sent_by_amp {
                 self.wait_for_program_change(sink)?;
             }
-            self.check_still_on(from)?;
+            if self.channel_changes != changes
+                && let Some((left, current)) = from.zip(self.channel)
+            {
+                return Err(EngineError::ChannelLeft { left, current });
+            }
             sink(Event::Progress(Stage::ProgramChange { program, attempt }));
             self.transport.send(&program_change(program))?;
             self.hold_off_program_change();
@@ -847,9 +861,12 @@ impl Session {
         tracing::info!(%channel, %other, program, "bouncing through another channel");
         sink(Event::Progress(Stage::Bouncing { channel }));
         self.wait_for_program_change(sink)?;
+        self.check_still_on(Some(channel))?;
         self.transport.send(&program_change(program))?;
         self.hold_off_program_change();
         self.drain(self.timings.channel_settle)?;
+        self.check_still_on(Some(other))
+            .or_else(|_| self.check_still_on(Some(channel)))?;
         let mut outcome = self.switch_channel(channel, sink)?;
         outcome.reloaded = true;
         Ok(outcome)

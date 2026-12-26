@@ -197,7 +197,10 @@ impl Engine {
     pub fn handle(&mut self, command: Command, sink: &mut dyn FnMut(Event)) {
         let follow = !matches!(
             command,
-            Command::Detect | Command::SwitchChannel(_) | Command::ClearTemp { .. }
+            Command::Detect
+                | Command::SwitchChannel(_)
+                | Command::ReloadChannel(_)
+                | Command::ClearTemp { .. }
         );
         let detect = matches!(command, Command::Detect);
         if detect {
@@ -315,6 +318,9 @@ impl Engine {
             Command::ClearTemp { channel } => self.clear_temp(channel, sink),
             Command::SwitchChannel(channel) => self
                 .switch_channel(channel, sink)
+                .map(Event::ChannelSwitched),
+            Command::ReloadChannel(channel) => self
+                .reload_channel(channel, sink)
                 .map(Event::ChannelSwitched),
             Command::BackupTemp { key, channel } => self.backup_temp(key, channel),
             Command::ReadFullBackup => self.read_full_backup(sink).map(Event::FullBackupRead),
@@ -667,6 +673,26 @@ impl Engine {
         if current != channel {
             return session.switch_channel(channel, sink);
         }
+        self.load_stored(channel, sink)
+    }
+
+    fn reload_channel(
+        &mut self,
+        channel: Channel,
+        sink: &mut dyn FnMut(Event),
+    ) -> Result<SwitchOutcome, EngineError> {
+        self.session()?
+            .listen_for_switch(channel)
+            .and_then(|()| self.load_stored(channel, sink))
+            .map_err(EngineError::into_overwritten)
+    }
+
+    fn load_stored(
+        &mut self,
+        channel: Channel,
+        sink: &mut dyn FnMut(Event),
+    ) -> Result<SwitchOutcome, EngineError> {
+        let profile = self.session()?.profile()?;
         sink(Event::Progress(Stage::Reloading { channel }));
         if let Some(row) = profile.reload_row(channel) {
             match self.reload_stored(channel, row, sink) {

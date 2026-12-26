@@ -74,6 +74,13 @@ impl EngineError {
         }
     }
 
+    pub(crate) fn into_overwritten(self) -> Self {
+        match self {
+            Self::ChannelLeft { left, current } => Self::ChannelOverwritten { left, current },
+            other => other,
+        }
+    }
+
     pub fn is_channel_left(&self) -> bool {
         matches!(
             self,
