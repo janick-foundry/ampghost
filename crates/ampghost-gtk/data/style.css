@@ -287,6 +287,11 @@
   line-height: 1;
 }
 
+.tuner-neighbour {
+  font-size: 28px;
+  font-weight: 700;
+}
+
 .tuner-hint {
   font-size: 1.2em;
   font-feature-settings: "tnum";

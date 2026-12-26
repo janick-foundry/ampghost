@@ -22,7 +22,9 @@ const SHARPS: &str = "sharps";
 struct View {
     pages: gtk::Stack,
     failure: adw::StatusPage,
+    below: gtk::Label,
     note: gtk::Label,
+    above: gtk::Label,
     scale: gtk::DrawingArea,
     cents: Rc<Cell<Option<f64>>>,
     hint: gtk::Label,
@@ -77,7 +79,14 @@ pub fn present(parent: &impl IsA<gtk::Widget>, sharps: &Rc<Cell<bool>>) {
 
 impl View {
     fn new(sharps: &Rc<Cell<bool>>) -> Self {
+        let below = build_neighbour();
         let note = gtk::Label::builder().css_classes(["tuner-note"]).build();
+        let above = build_neighbour();
+        let notes = gtk::CenterBox::builder()
+            .start_widget(&below)
+            .center_widget(&note)
+            .end_widget(&above)
+            .build();
         let cents = Rc::new(Cell::new(None));
         let scale = build_scale(&cents);
         let hint = gtk::Label::builder().css_classes(["tuner-hint"]).build();
@@ -89,7 +98,7 @@ impl View {
             .margin_end(24)
             .margin_bottom(24)
             .build();
-        tuning.append(&note);
+        tuning.append(&notes);
         tuning.append(&scale);
         tuning.append(&hint);
         let failure = adw::StatusPage::builder()
@@ -103,7 +112,9 @@ impl View {
         let view = Self {
             pages,
             failure,
+            below,
             note,
+            above,
             scale,
             cents,
             hint,
@@ -114,7 +125,7 @@ impl View {
     }
 
     fn show_silence(&self) {
-        self.show("", None, &tr("Play a string"));
+        self.show([""; 3], None, &tr("Play a string"));
     }
 
     fn show_note(&self, note: Note) {
@@ -126,15 +137,17 @@ impl View {
         } else {
             trf("↓ +{cents} cents", &[("cents", &distance)])
         };
-        let name = if self.sharps.get() {
-            note.name.sharp
-        } else {
-            note.name.flat
-        };
-        self.show(name, Some(note.cents), &hint);
+        let names = [note.below, note.name, note.above].map(|name| {
+            if self.sharps.get() {
+                name.sharp
+            } else {
+                name.flat
+            }
+        });
+        self.show(names, Some(note.cents), &hint);
     }
 
-    fn show(&self, note: &str, cents: Option<f64>, hint: &str) {
+    fn show(&self, [below, note, above]: [&str; 3], cents: Option<f64>, hint: &str) {
         let in_tune = cents.is_some_and(|cents| cents.abs() <= IN_TUNE_CENTS);
         for widget in [
             self.note.upcast_ref::<gtk::Widget>(),
@@ -147,7 +160,9 @@ impl View {
                 widget.remove_css_class("in-tune");
             }
         }
+        self.below.set_text(below);
         self.note.set_text(note);
+        self.above.set_text(above);
         self.hint.set_text(hint);
         self.cents.set(cents);
         self.scale.queue_draw();
@@ -166,6 +181,12 @@ impl View {
             .set_description(Some(&glib::markup_escape_text(&description)));
         self.pages.set_visible_child(&self.failure);
     }
+}
+
+fn build_neighbour() -> gtk::Label {
+    gtk::Label::builder()
+        .css_classes(["tuner-neighbour", "dim-label"])
+        .build()
 }
 
 fn build_naming_toggle(sharps: &Rc<Cell<bool>>) -> adw::ToggleGroup {

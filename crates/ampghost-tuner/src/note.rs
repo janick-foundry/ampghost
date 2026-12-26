@@ -99,6 +99,8 @@ pub struct NoteName {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Note {
     pub name: NoteName,
+    pub below: NoteName,
+    pub above: NoteName,
     pub cents: f64,
 }
 
@@ -118,6 +120,8 @@ impl NoteFollower {
         let semitone = self.kept?;
         Some(Note {
             name: name_of(semitone),
+            below: name_of(semitone - 1.0),
+            above: name_of(semitone + 1.0),
             cents: cents_from(semitone, cents?),
         })
     }
