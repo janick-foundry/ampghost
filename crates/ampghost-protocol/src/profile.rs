@@ -274,11 +274,6 @@ const STORE_BANK: u8 = 0x00;
 const TAP_PRESS: u8 = 0x00;
 const TEMP_CLEAR: u8 = 0x00;
 
-const MK2_STORED_STATUS: [Span; 1] = [Span::between(
-    PatchOffset::new(0x06, 0x50),
-    PatchOffset::new(0x06, 0x61),
-)];
-
 const MK2_AMP_DERIVED: [Span; 2] = [
     Span::between(PatchOffset::new(0x06, 0x00), PatchOffset::new(0x06, 0x13)),
     Span::between(PatchOffset::new(0x06, 0x50), PatchOffset::new(0x06, 0x61)),
@@ -305,7 +300,7 @@ const MK2_VERIFY_RULES: VerifyRules = VerifyRules {
 };
 
 const MK2_STORE_COMPARE: VerifyRules = VerifyRules {
-    amp_derived: &MK2_STORED_STATUS,
+    amp_derived: &MK2_AMP_DERIVED,
     linked_types: &[],
 };
 
