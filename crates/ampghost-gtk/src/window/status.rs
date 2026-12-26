@@ -240,8 +240,15 @@ impl Ui {
             }
         };
         tracing::info!(?stage, "progress");
+        let quick = matches!(stage, Stage::ProgramChange { attempt: 1, .. });
+        if quick && !self.status_active.get() {
+            return;
+        }
         self.show_store_stage(stage);
         self.show_status_now(&text);
+        if matches!(self.jobs.borrow().front(), Some(Job::Switch(_))) {
+            self.refresh_sensitivity();
+        }
     }
 
     pub(super) fn request_switch(self: &Rc<Self>, channel: Channel) {

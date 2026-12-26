@@ -94,7 +94,7 @@ pub struct Ui {
     closing: Cell<bool>,
     cards: RefCell<Vec<Card>>,
     chain_keys: RefCell<Vec<&'static str>>,
-    chain_toast: RefCell<Option<adw::Toast>>,
+    latest_toast: RefCell<Option<adw::Toast>>,
     params: RefCell<Option<ParamsView>>,
     search_text: Rc<RefCell<String>>,
 }
@@ -140,11 +140,11 @@ fn install_actions(app: &adw::Application, ui: &Rc<Ui>) {
     };
     simple(
         "reload",
-        Box::new(|ui| ui.send(Command::ReadTemp, Job::ReadTemp)),
+        Box::new(|ui| ui.send_when_idle(Command::ReadTemp, Job::ReadTemp)),
     );
     simple(
         "reconnect",
-        Box::new(|ui| ui.send(Command::Detect, Job::Detect)),
+        Box::new(|ui| ui.send_when_idle(Command::Detect, Job::Detect)),
     );
     simple("save-to-channel", Box::new(Ui::prompt_save_to_channel));
     simple("clear-sound", Box::new(Ui::prompt_clear_sound));
@@ -168,7 +168,14 @@ fn install_actions(app: &adw::Application, ui: &Rc<Ui>) {
     simple("backup-amp", Box::new(Ui::choose_backup_file));
     simple("import-tone", Box::new(Ui::choose_tone_file));
     simple("export-presets", Box::new(Ui::prompt_export));
-    simple("save-preset", Box::new(|ui| ui.prompt_save_preset(None)));
+    simple(
+        "save-preset",
+        Box::new(|ui| {
+            if !ui.is_busy() {
+                ui.prompt_save_preset(None);
+            }
+        }),
+    );
     simple("edit-preset", Box::new(Ui::prompt_edit_preset));
     simple("delete-preset", Box::new(Ui::prompt_delete_preset));
     simple(
@@ -353,7 +360,7 @@ impl Ui {
             closing: Cell::new(false),
             cards: RefCell::new(Vec::new()),
             chain_keys: RefCell::new(Vec::new()),
-            chain_toast: RefCell::new(None),
+            latest_toast: RefCell::new(None),
             params: RefCell::new(None),
             search_text: Rc::new(RefCell::new(String::new())),
         });
@@ -392,13 +399,24 @@ impl Ui {
             Ok(request) => {
                 tracing::debug!(%request, ?job, "queued");
                 let starts = self.jobs.borrow().is_empty();
+                let switches = matches!(job, Job::Switch(_));
                 if starts {
                     self.begin_status(&job);
                 }
                 self.jobs.borrow_mut().push(request, job);
-                self.refresh_sensitivity();
+                if switches {
+                    self.refresh_light();
+                } else {
+                    self.refresh_sensitivity();
+                }
             }
             Err(error) => self.toast(&error.to_string()),
+        }
+    }
+
+    fn send_when_idle(&self, command: Command, job: Job) {
+        if !self.is_busy() {
+            self.send(command, job);
         }
     }
 
@@ -416,6 +434,18 @@ impl Ui {
         }
         self.toast(&tr("Connect the Katana first"));
         false
+    }
+
+    fn replace_toast(&self, toast: adw::Toast) {
+        self.dismiss_latest_toast();
+        self.latest_toast.replace(Some(toast.clone()));
+        self.toasts.add_toast(toast);
+    }
+
+    fn dismiss_latest_toast(&self) {
+        if let Some(old) = self.latest_toast.take() {
+            old.dismiss();
+        }
     }
 
     fn toast(&self, text: &str) {
@@ -539,12 +569,17 @@ impl Ui {
                 ],
             )
         } else {
-            trf(
-                "Switched to {channel}",
-                &[("channel", outcome.channel.label())],
-            )
+            self.dismiss_latest_toast();
+            self.window.upcast_ref::<gtk::Widget>().announce(
+                &trf(
+                    "Switched to {channel}",
+                    &[("channel", outcome.channel.label())],
+                ),
+                gtk::AccessibleAnnouncementPriority::Medium,
+            );
+            return;
         };
-        self.toast(&text);
+        self.replace_toast(adw::Toast::builder().title(&text).use_markup(false).build());
     }
 
     fn on_verified(&self, job: Option<&Job>, outcome: WriteOutcome) {

@@ -236,11 +236,7 @@ impl Ui {
                 .action_name("win.undo-chain")
                 .action_target(&previous.to_variant());
         }
-        let toast = builder.build();
-        if let Some(old) = self.chain_toast.replace(Some(toast.clone())) {
-            old.dismiss();
-        }
-        self.toasts.add_toast(toast);
+        self.replace_toast(builder.build());
     }
 
     pub(super) fn chain_editable(&self) -> bool {
@@ -276,9 +272,7 @@ impl Ui {
             }
         }
         tracing::info!(pattern, "changing the signal chain pattern");
-        if let Some(old) = self.chain_toast.take() {
-            old.dismiss();
-        }
+        self.dismiss_latest_toast();
         self.flush_writes_now();
         self.send(Command::WriteChain(pattern), Job::WriteChain { undo });
         self.refresh_all();

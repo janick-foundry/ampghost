@@ -339,7 +339,7 @@ impl Session {
         else {
             return Ok(None);
         };
-        let mut channel = packets
+        let channel = packets
             .get(position)
             .map(|packet| parse_current_channel(packet.data()))
             .transpose()?;
@@ -353,26 +353,7 @@ impl Session {
         for packet in packets.iter().skip(position + 1) {
             assembler.add(packet);
         }
-        let limit = self.clock.now() + self.timings.dump_limit;
-        while !assembler.is_complete() {
-            let quiet = (self.clock.now() + self.timings.dump_quiet).min(limit);
-            match self.next_message(quiet)? {
-                None => break,
-                Some(Incoming::Dt1(packet)) => {
-                    if packet.address() == profile.current_channel {
-                        channel = Some(parse_current_channel(packet.data())?);
-                        assembler = PatchAssembler::new(
-                            &profile.format.patch_layout,
-                            profile.format.temp_patch,
-                        );
-                    } else {
-                        assembler.add(&packet);
-                    }
-                    self.unsolicited.push(packet);
-                }
-                Some(_) => {}
-            }
-        }
+        let (channel, assembler) = self.collect_switch_dump(channel, assembler)?;
         let Some(channel) = channel else {
             return Ok(None);
         };
@@ -394,6 +375,35 @@ impl Session {
             temp,
             from_dump: false,
         }))
+    }
+
+    fn collect_switch_dump(
+        &mut self,
+        mut channel: Option<Channel>,
+        mut assembler: PatchAssembler,
+    ) -> Result<(Option<Channel>, PatchAssembler), EngineError> {
+        let profile = self.profile()?;
+        let limit = self.clock.now() + self.timings.dump_limit;
+        while channel.is_none() || !assembler.is_complete() {
+            let quiet = (self.clock.now() + self.timings.dump_quiet).min(limit);
+            match self.next_message(quiet)? {
+                None => break,
+                Some(Incoming::Dt1(packet)) => {
+                    if packet.address() == profile.current_channel {
+                        channel = Some(parse_current_channel(packet.data())?);
+                        assembler = PatchAssembler::new(
+                            &profile.format.patch_layout,
+                            profile.format.temp_patch,
+                        );
+                    } else {
+                        assembler.add(&packet);
+                    }
+                    self.unsolicited.push(packet);
+                }
+                Some(_) => {}
+            }
+        }
+        Ok((channel, assembler))
     }
 
     pub(crate) fn read_current_channel(&mut self) -> Result<Channel, EngineError> {
@@ -716,10 +726,37 @@ impl Session {
         tracing::info!(%channel, program, "program change map");
         let mut actual = None;
         for attempt in 1..=self.timings.channel_attempts {
-            self.wait_for_program_change(sink)?;
+            if attempt > 1 {
+                self.wait_for_program_change(sink)?;
+            }
             sink(Event::Progress(Stage::ProgramChange { program, attempt }));
             self.transport.send(&program_change(program))?;
             self.hold_off_program_change();
+            let assembler =
+                PatchAssembler::new(&profile.format.patch_layout, profile.format.temp_patch);
+            let (announced, assembler) = self.collect_switch_dump(None, assembler)?;
+            let missing = assembler.missing();
+            if announced == Some(channel)
+                && let Ok(temp) = assembler.finish()
+            {
+                tracing::info!(%channel, attempt, "temp taken from the amp's own dump");
+                self.hold_off_program_change();
+                self.discard_superseded(profile.read_temp_request());
+                self.temp = Some(temp.clone());
+                return Ok(SwitchOutcome {
+                    channel,
+                    program,
+                    attempts: attempt,
+                    reloaded: false,
+                    temp,
+                });
+            }
+            tracing::info!(
+                %channel,
+                ?announced,
+                missing,
+                "amp dump not usable, confirming the channel and reading temp"
+            );
             self.drain(self.timings.channel_settle)?;
             sink(Event::Progress(Stage::ConfirmingChannel { attempt }));
             let current = self.read_current_channel()?;
@@ -765,6 +802,7 @@ impl Session {
         self.transport.send(&program_change(program))?;
         self.hold_off_program_change();
         self.drain(self.timings.channel_settle)?;
+        self.wait_for_program_change(sink)?;
         let mut outcome = self.switch_channel(channel, sink)?;
         outcome.reloaded = true;
         Ok(outcome)
