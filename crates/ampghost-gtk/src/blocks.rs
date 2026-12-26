@@ -195,6 +195,12 @@ const SOLO_SECTIONS: [SectionSpec; 1] = [SectionSpec {
     titles_rotated_by: None,
 }];
 
+const PATCH_SECTIONS: [SectionSpec; 1] = [SectionSpec {
+    param_block: "foot_switch",
+    title: "Foot Switch",
+    titles_rotated_by: None,
+}];
+
 const PEDAL_FX_TYPES: &str = "pedal_fx";
 
 pub static BLOCKS: [BlockSpec; 16] = [
@@ -412,7 +418,10 @@ pub static BLOCKS: [BlockSpec; 16] = [
         Category::Other,
     ),
     look(
-        block("patch", "Patch", None, None, None, None, &["master", "cab"]),
+        sectioned(
+            block("patch", "Patch", None, None, None, None, &["master", "cab"]),
+            &PATCH_SECTIONS,
+        ),
         "ampghost-patch-symbolic",
         Category::Other,
     ),

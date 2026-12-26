@@ -105,6 +105,11 @@ Changes made to the derived data
   to the official ones: HR1: Harmony, HR1: Pre Delay, HR1: Level (was Voice 1), HR2: Harmony,
   HR2: Pre Delay, HR2: Level (was Voice 2), HR1: Feedback and Direct Mix. The table now has
   780 parameters.
+* The foot switch functions were added from BOSS TONE STUDIO for KATANA MkII 2.1.0
+  (address_map.js PRM_FS_FUNCTION_FS1_TIP and PRM_FS_FUNCTION_FS1_RING and the Assign page):
+  0F 08 Tip and 0F 09 Ring, both "bts", with the choices CH 1/2, Bank A/B and Solo On/Off.
+  The official menu lists the choices without their numbers; the table takes them as 0 to 2
+  in menu order. The table now has 782 parameters.
 * data/official_ranges.json lists the official raw range of every Temporary patch byte
   (60 00 xx xx) from BOSS TONE STUDIO 2.1.0 address_map.js, as page, byte, size, min, max.
   Full patch writes normalise fixed values and reject any other value outside these ranges.
