@@ -911,10 +911,37 @@ impl Engine {
             return Err(EngineError::BackupMismatch(backup));
         }
         let previous = self.load_backup(&backup)?;
+        self.confirmed_temp(channel, confirmed)?;
+        let cancel = Arc::clone(&self.cancel);
+        self.session()?
+            .wait_for_store(channel, &|| cancel.load(Ordering::SeqCst), sink)?;
+        let mut intended = self.confirmed_temp(channel, confirmed)?;
+        let from = intended.name();
+        intended.set_name(name)?;
+        tracing::info!(%from, to = %intended.name(), "patch name sent with the store");
+        let offsets = PATCH_NAME.offsets().collect::<Vec<_>>();
+        let writes = self
+            .session()?
+            .profile()?
+            .partial_write_plan(&intended, &offsets)?;
+        let pending = PendingStore {
+            channel,
+            backup,
+            intended,
+        };
+        let report = self.store_and_check(pending, &previous, &writes, sink)?;
+        Ok(Event::ChannelStored(report))
+    }
+
+    fn confirmed_temp(
+        &mut self,
+        channel: Channel,
+        confirmed: &PatchImage,
+    ) -> Result<PatchImage, EngineError> {
         let session = self.session()?;
         let profile = session.profile()?;
-        let mut intended = session.known_temp().ok_or(EngineError::TempUnknown)?;
-        let changed = verify(confirmed, &intended, &profile.store_compare).mismatch_offsets();
+        let temp = session.known_temp().ok_or(EngineError::TempUnknown)?;
+        let changed = verify(confirmed, &temp, &profile.store_compare).mismatch_offsets();
         if !changed.is_empty() {
             let differing = changed
                 .iter()
@@ -925,18 +952,7 @@ impl Engine {
             tracing::warn!(%channel, bytes = changed.len(), %differing, "sound on the amp differs from the confirmed one, nothing sent");
             return Err(EngineError::SoundChanged);
         }
-        let from = intended.name();
-        intended.set_name(name)?;
-        tracing::info!(%from, to = %intended.name(), "patch name sent with the store");
-        let offsets = PATCH_NAME.offsets().collect::<Vec<_>>();
-        let writes = profile.partial_write_plan(&intended, &offsets)?;
-        let pending = PendingStore {
-            channel,
-            backup,
-            intended,
-        };
-        let report = self.store_and_check(pending, &previous, &writes, sink)?;
-        Ok(Event::ChannelStored(report))
+        Ok(temp)
     }
 
     fn restore_channel(
@@ -959,6 +975,7 @@ impl Engine {
         validate_key(&key)?;
         sink(Event::Progress(Stage::BackingUpTemp));
         let session = self.session()?;
+        session.wait_for_store(channel, &|| false, sink)?;
         let profile = session.profile()?;
         let current = session.known_temp().ok_or(EngineError::TempUnknown)?;
         keep_status(profile, &current, &mut image)?;

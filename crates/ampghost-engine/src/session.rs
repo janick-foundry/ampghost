@@ -91,6 +91,19 @@ impl Session {
         self.check_still_on(Some(channel))
     }
 
+    fn visit(&self) -> (Option<Channel>, u32) {
+        (self.channel, self.channel_changes)
+    }
+
+    fn check_same_visit(&self, (from, changes): (Option<Channel>, u32)) -> Result<(), EngineError> {
+        match from.zip(self.channel) {
+            Some((left, current)) if self.channel_changes != changes => {
+                Err(EngineError::ChannelLeft { left, current })
+            }
+            _ => Ok(()),
+        }
+    }
+
     fn check_still_on(&self, channel: Option<Channel>) -> Result<(), EngineError> {
         match (channel, self.channel) {
             (Some(left), Some(current)) if left != current => {
@@ -562,6 +575,31 @@ impl Session {
         }
     }
 
+    pub(crate) fn wait_for_store(
+        &mut self,
+        channel: Channel,
+        cancelled: &dyn Fn() -> bool,
+        sink: &mut dyn FnMut(Event),
+    ) -> Result<(), EngineError> {
+        let visit = self.visit();
+        let ready = self.program_change_ready.unwrap_or(self.clock.now());
+        let mut wait = ready.saturating_duration_since(self.clock.now());
+        if wait.is_zero() {
+            return Ok(());
+        }
+        tracing::info!(%channel, millis = wait.as_millis(), "waiting for amp to accept a store");
+        sink(Event::Progress(Stage::PreparingStore { channel }));
+        while !wait.is_zero() {
+            self.drain(wait.min(self.timings.backup_gap))?;
+            self.check_same_visit(visit)?;
+            if cancelled() {
+                return Err(EngineError::Cancelled);
+            }
+            wait = ready.saturating_duration_since(self.clock.now());
+        }
+        Ok(())
+    }
+
     pub(crate) fn store_to_channel(
         &mut self,
         channel: Channel,
@@ -779,17 +817,13 @@ impl Session {
         let map = self.read_program_change_map()?;
         let program = map.program(channel);
         tracing::info!(%channel, program, "program change map");
-        let (from, changes) = (self.channel, self.channel_changes);
+        let visit = self.visit();
         let mut actual = None;
         for attempt in 1..=self.timings.channel_attempts {
             if !self.temp_sent_by_amp {
                 self.wait_for_program_change(sink)?;
             }
-            if self.channel_changes != changes
-                && let Some((left, current)) = from.zip(self.channel)
-            {
-                return Err(EngineError::ChannelLeft { left, current });
-            }
+            self.check_same_visit(visit)?;
             sink(Event::Progress(Stage::ProgramChange { program, attempt }));
             self.transport.send(&program_change(program))?;
             self.hold_off_program_change();

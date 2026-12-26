@@ -259,7 +259,9 @@ impl Ui {
 
     pub(super) fn on_channel_left(&self, job: Option<&Job>, error: &EngineError) {
         tracing::info!(?job, %error, "the channel change wins, nothing more was sent");
-        if self.requested_save().is_some() {
+        self.model.borrow_mut().storing = None;
+        let stores = matches!(job, Some(Job::StoreChannel(_) | Job::RestoreChannel(_)));
+        if stores || self.requested_save().is_some() {
             self.abandon_save(&tr(
                 "The channel changed on the Katana, nothing was written",
             ));

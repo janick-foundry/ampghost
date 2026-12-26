@@ -192,9 +192,6 @@ impl Progress {
         }
         self.current.set(index);
         self.mark(index, "active");
-        if index > 0 {
-            self.cancel.set_visible(false);
-        }
     }
 
     fn detail(&self, index: usize, text: &str) {
@@ -227,10 +224,14 @@ impl Progress {
                     self.advance(1);
                 }
             }
-            (
-                Origin::Save | Origin::Restore,
-                Stage::PreparingStore { .. } | Stage::StoringChannel { .. },
-            ) => self.advance(2),
+            (Origin::Save | Origin::Restore, Stage::PreparingStore { channel }) => self.detail(
+                self.current.get(),
+                &trf(
+                    "Waiting for the Katana before saving to {channel}…",
+                    &[("channel", channel.label())],
+                ),
+            ),
+            (Origin::Save | Origin::Restore, Stage::StoringChannel { .. }) => self.advance(2),
             (Origin::Save | Origin::Restore, Stage::CheckingChannel { done, total, .. }) => {
                 self.advance(3);
                 self.detail(
@@ -280,6 +281,7 @@ fn step_row(name: &str) -> (gtk::Box, Step) {
         .hexpand(true)
         .build();
     let detail = gtk::Label::builder()
+        .ellipsize(gtk::pango::EllipsizeMode::End)
         .css_classes(["dim-label", "status-label"])
         .build();
     let row = gtk::Box::builder()
@@ -497,10 +499,7 @@ impl Ui {
             return;
         };
         if self.save_cancelled.get() {
-            self.abandon_save(&trf(
-                "Save to {channel} cancelled, nothing was written",
-                &[("channel", channel.label())],
-            ));
+            self.on_save_cancelled(channel);
             return;
         }
         if self.model.borrow().channel != Some(channel) {
@@ -552,6 +551,13 @@ impl Ui {
         );
     }
 
+    fn on_save_cancelled(&self, channel: Channel) {
+        self.abandon_save(&trf(
+            "Save to {channel} cancelled, nothing was written",
+            &[("channel", channel.label())],
+        ));
+    }
+
     pub(super) fn abandon_save(&self, reason: &str) {
         tracing::info!(reason, "save to channel abandoned");
         self.close_progress();
@@ -590,10 +596,7 @@ impl Ui {
             *progress.backup.borrow_mut() = Some(key.clone());
         }
         if self.save_cancelled.get() {
-            self.abandon_save(&trf(
-                "Save to {channel} cancelled, nothing was written",
-                &[("channel", channel.label())],
-            ));
+            self.on_save_cancelled(channel);
             return;
         }
         if self.model.borrow().channel != Some(channel) {
@@ -625,6 +628,7 @@ impl Ui {
         if let Some(progress) = self.progress.borrow().as_ref() {
             *progress.pending.borrow_mut() = Some(pending.clone());
             *progress.backup.borrow_mut() = Some(pending.backup.clone());
+            progress.cancel.set_visible(false);
             progress.advance(1);
         }
         self.model.borrow_mut().storing = Some(pending);
@@ -880,15 +884,15 @@ impl Ui {
                 self.send(Command::ReadTemp, Job::ReadTemp);
                 true
             }
+            Some(Job::BackupChannel { channel, .. } | Job::StoreChannel(channel))
+                if matches!(error, EngineError::Cancelled) =>
+            {
+                self.on_save_cancelled(*channel);
+                true
+            }
             Some(Job::BackupChannel { channel, .. }) => {
                 let label = channel.label();
-                if matches!(error, EngineError::Cancelled) {
-                    self.close_progress();
-                    self.toast(&trf(
-                        "Save to {channel} cancelled, nothing was written",
-                        &[("channel", label)],
-                    ));
-                } else if gone {
+                if gone {
                     self.progress_result(
                         &tr("Connection Lost"),
                         &trf(
