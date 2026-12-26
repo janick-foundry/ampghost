@@ -1,7 +1,7 @@
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum MidiError {
-    #[cfg(feature = "native")]
+    #[cfg(all(feature = "native", target_os = "linux"))]
     #[error("ALSA sequencer is not available")]
     Alsa(#[from] alsa::Error),
     #[cfg(feature = "native")]
@@ -11,6 +11,8 @@ pub enum MidiError {
     Watcher(#[source] std::io::Error),
     #[error("port watching is not available")]
     WatchUnavailable,
+    #[error("other applications using the MIDI port cannot be listed")]
+    SendersUnavailable,
     #[error("MIDI port {0} not found")]
     PortNotFound(String),
     #[cfg(feature = "native")]

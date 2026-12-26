@@ -68,6 +68,15 @@ fn civil_from_days(days: u64) -> (u64, u64, u64) {
     (year, month, day)
 }
 
+#[cfg(windows)]
+pub fn default_data_dir() -> Option<PathBuf> {
+    env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .map(|base| base.join(APP_ID))
+}
+
+#[cfg(not(windows))]
 pub fn default_data_dir() -> Option<PathBuf> {
     let home = env::var_os("HOME")
         .filter(|home| !home.is_empty())
