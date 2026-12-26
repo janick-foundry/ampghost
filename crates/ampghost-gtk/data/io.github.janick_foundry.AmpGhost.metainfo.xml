@@ -40,6 +40,17 @@
   </recommends>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.7.0" date="2026-12-26">
+      <description>
+        <p>AmpGhost 0.7 has a brand-new window: pick a channel, pick a sound, and play.</p>
+        <ul>
+          <li>Everything in sight: your channels show the names of the sounds stored in them, your presets sit right next to them, and the one you hear is lit up.</li>
+          <li>Experiment without fear: your unsaved change waits in Temp while you compare it with other sounds of the channel. One click saves it to the amp, and Undo takes it back.</li>
+          <li>Tune up without a pedal: the built-in tuner listens through the USB cable you already have plugged in.</li>
+          <li>Your foot switch, your rules: plug in a pedal like the BOSS FS-7 and choose what each of its two switches does: change channels, change banks or turn on the solo. The choice is saved with every sound.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.6.0" date="2026-12-06">
       <description>
         <p>AmpGhost 0.6 opens up parts of your sound that until now only BOSS Tone Studio could reach.</p>
