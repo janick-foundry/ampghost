@@ -18,19 +18,20 @@ use super::model::writable;
 pub(super) const CONTINUOUS_WRITE_DEBOUNCE: Duration = Duration::from_millis(500);
 
 pub(super) fn build_editor(
-    channel_section: &adw::Clamp,
     chain: &gtk::Box,
     detail: &adw::Clamp,
     output: &gtk::Box,
-) -> gtk::Box {
+) -> gtk::ScrolledWindow {
     let editor = gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
         .build();
-    editor.append(channel_section);
     editor.append(chain);
     editor.append(detail);
     editor.append(output);
-    editor
+    gtk::ScrolledWindow::builder()
+        .hscrollbar_policy(gtk::PolicyType::Never)
+        .child(&editor)
+        .build()
 }
 
 pub(super) struct Detail {
@@ -117,8 +118,8 @@ impl Ui {
         if self.updating.get() || !self.can_write() {
             return;
         }
-        if self.is_switching() {
-            tracing::info!(id, "ignoring an edit while the channel switches");
+        if self.jobs.borrow().iter().any(Job::plays_a_row) {
+            tracing::info!(id, "ignoring an edit while another sound loads");
             return;
         }
         match edit {
@@ -178,12 +179,12 @@ impl Ui {
         if written == Some(value) {
             if self.pending.borrow_mut().remove(id).is_some() {
                 self.cancel_write_timer(id);
-                self.refresh_header();
+                self.refresh_playing();
             }
             return false;
         }
         self.pending.borrow_mut().insert(id, value);
-        self.refresh_header();
+        self.refresh_playing();
         true
     }
 
@@ -230,7 +231,8 @@ impl Ui {
             return;
         }
         tracing::info!(?writes, "writing parameters before the next step");
-        self.send(Command::WriteParams(writes), Job::WriteParams);
+        let channel = self.channel();
+        self.send(Command::WriteParams { writes, channel }, Job::WriteParams);
     }
 
     pub(super) fn take_pending_writes(&self) -> Vec<ParamWrite> {
@@ -254,7 +256,8 @@ impl Ui {
             return;
         }
         tracing::info!(?writes, "writing parameters");
-        self.send(Command::WriteParams(writes), Job::WriteParams);
+        let channel = self.channel();
+        self.send(Command::WriteParams { writes, channel }, Job::WriteParams);
     }
 
     pub(super) fn fit_detail(&self) {

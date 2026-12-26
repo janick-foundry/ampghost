@@ -8,7 +8,7 @@ use crate::i18n::{tr, trf};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FollowUp {
     ApplyPreset { key: String, name: String },
-    PutBack(PatchImage),
+    PlayTemp,
     SendTone { image: PatchImage, name: String },
 }
 
@@ -22,25 +22,36 @@ pub enum Job {
     },
     TapTempo,
     ClearSound,
-    UndoClear,
+    RestoreSound,
     Switch(Channel),
     Backup(FollowUp),
-    SavePreset,
+    SavePreset {
+        name: String,
+        image: PatchImage,
+    },
     EditPreset(String),
-    DeletePreset(String),
+    DeletePreset {
+        key: String,
+        name: String,
+    },
     ApplyPreset(String),
-    PutBack,
+    PlayTemp,
     ListPresets,
     MigratePresets,
     BackupAmp(PathBuf),
-    SaveTone(String),
+    SaveTone {
+        name: String,
+        image: PatchImage,
+    },
     SaveTones {
+        tones: Vec<(String, PatchImage)>,
+        replaced: Vec<String>,
         skipped: usize,
         failed: usize,
     },
     SendTone(String),
-    RestoreTone,
     ExportPresets(PathBuf),
+    ReadStored(Channel),
     ReadStoredName(Channel),
     BackupChannel {
         channel: Channel,
@@ -60,6 +71,23 @@ impl Job {
         )
     }
 
+    pub fn plays_a_row(&self) -> bool {
+        matches!(
+            self,
+            Self::Switch(_)
+                | Self::Backup(_)
+                | Self::ApplyPreset(_)
+                | Self::PlayTemp
+                | Self::SendTone(_)
+                | Self::ClearSound
+                | Self::RestoreSound
+        )
+    }
+
+    pub fn replaces_playing(&self) -> bool {
+        matches!(self, Self::ClearSound | Self::RestoreSound)
+    }
+
     pub fn status_text(&self) -> String {
         match self {
             Self::Detect => tr("Looking for Katana…"),
@@ -71,19 +99,20 @@ impl Job {
                 trf("Switching to {channel}…", &[("channel", channel.label())])
             }
             Self::Backup(_) => tr("Backing up current sound…"),
-            Self::SavePreset => tr("Saving preset…"),
-            Self::EditPreset(name) => trf("Saving preset “{name}”…", &[("name", name)]),
-            Self::DeletePreset(name) => trf("Deleting “{name}”…", &[("name", name)]),
+            Self::SavePreset { name, .. } | Self::EditPreset(name) => {
+                trf("Saving preset “{name}”…", &[("name", name)])
+            }
+            Self::DeletePreset { name, .. } => trf("Deleting “{name}”…", &[("name", name)]),
             Self::ApplyPreset(name) => trf("Applying “{name}”…", &[("name", name)]),
-            Self::PutBack => tr("Putting your edits back…"),
+            Self::PlayTemp => tr("Loading the unsaved change…"),
             Self::BackupAmp(_) => tr("Backing up amp…"),
-            Self::SaveTone(name) => trf("Saving “{name}”…", &[("name", name)]),
+            Self::SaveTone { name, .. } => trf("Saving “{name}”…", &[("name", name)]),
             Self::SaveTones { .. } => tr("Saving presets…"),
-            Self::RestoreTone | Self::UndoClear => tr("Putting back the previous sound…"),
+            Self::RestoreSound => tr("Putting back the previous sound…"),
             Self::ClearSound => tr("Clearing sound…"),
             Self::SendTone(name) => trf("Sending “{name}” to temp…", &[("name", name)]),
             Self::ExportPresets(_) => tr("Exporting presets…"),
-            Self::ReadStoredName(channel) => {
+            Self::ReadStored(channel) | Self::ReadStoredName(channel) => {
                 trf("Reading {channel}…", &[("channel", channel.label())])
             }
             Self::BackupChannel { channel, .. } => {

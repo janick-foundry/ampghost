@@ -3,40 +3,25 @@ use std::time::Duration;
 
 use adw::prelude::*;
 use ampghost_engine::{Command, Stage};
-use ampghost_protocol::{Channel, PatchImage};
+use ampghost_protocol::Channel;
 use gtk::glib;
 
-use crate::dialogs::{self, SwitchChoice};
 use crate::i18n::{tr, trf};
 use crate::jobs::Job;
-use crate::params_view;
 
-use super::chain::TOGGLE_FADE;
-use super::sidebar::sidebar_toggle;
+use super::channels::readable_name;
+use super::model::Playing;
 use super::{Ui, main_menu};
 
 const STATUS_DELAY: Duration = Duration::from_millis(300);
 
-pub(super) type Header = (
-    adw::HeaderBar,
-    adw::WindowTitle,
-    gtk::Label,
-    gtk::Box,
-    gtk::Revealer,
-);
+pub(super) type Header = (adw::HeaderBar, adw::WindowTitle, gtk::Label, gtk::Box);
 
-pub(super) fn build_header() -> Header {
+pub(super) fn build_header(sounds_toggle: &gtk::Revealer) -> Header {
     let title = adw::WindowTitle::new(&tr("AmpGhost"), "");
     let header = adw::HeaderBar::new();
     header.set_title_widget(Some(&title));
-    let sidebar_button = sidebar_toggle();
-    let reveal = gtk::Revealer::builder()
-        .transition_type(gtk::RevealerTransitionType::Crossfade)
-        .transition_duration(TOGGLE_FADE)
-        .child(&sidebar_button)
-        .visible(false)
-        .build();
-    header.pack_start(&reveal);
+    header.pack_start(sounds_toggle);
     let menu_button = gtk::MenuButton::builder()
         .icon_name("open-menu-symbolic")
         .menu_model(&main_menu())
@@ -67,7 +52,7 @@ pub(super) fn build_header() -> Header {
     status_box.append(&status_label);
     header.pack_end(&status_box);
 
-    (header, title, status_label, light, reveal)
+    (header, title, status_label, light)
 }
 
 pub(super) fn build_status_page() -> (adw::StatusPage, gtk::Button) {
@@ -89,63 +74,16 @@ pub(super) fn build_shared_banner() -> adw::Banner {
         .build()
 }
 
-pub(super) type Channels = (adw::Clamp, Vec<(Channel, gtk::Button)>, gtk::Button);
-
-pub(super) fn build_channels() -> Channels {
-    let channel_row = gtk::Box::builder()
-        .orientation(gtk::Orientation::Horizontal)
-        .homogeneous(true)
-        .halign(gtk::Align::Start)
-        .css_classes(["linked", "channel-row"])
-        .build();
-    let mut channel_buttons = Vec::new();
-    for channel in Channel::ALL {
-        let button = gtk::Button::builder()
-            .label(channel.label())
-            .css_classes(["channel-button"])
-            .action_name("win.switch-channel")
-            .action_target(&channel.label().to_variant())
-            .build();
-        channel_row.append(&button);
-        channel_buttons.push((channel, button));
+fn origin_text(playing: Option<&Playing>, channel: Option<Channel>) -> String {
+    match (playing, channel) {
+        (None, _) | (Some(Playing::Stored), None) => String::new(),
+        (Some(Playing::Stored), Some(Channel::Panel)) => tr("Knobs on the amp"),
+        (Some(Playing::Stored), Some(channel)) => {
+            trf("Stored in {channel}", &[("channel", channel.label())])
+        }
+        (Some(Playing::Temp), _) => tr("Not saved"),
+        (Some(Playing::Preset(_)), _) => tr("Preset"),
     }
-    let section = gtk::Box::builder()
-        .orientation(gtk::Orientation::Vertical)
-        .spacing(8)
-        .margin_start(12)
-        .margin_end(12)
-        .build();
-    section.append(
-        &gtk::Label::builder()
-            .label(tr("Channel"))
-            .xalign(0.0)
-            .css_classes(["heading"])
-            .build(),
-    );
-    let save_content = adw::ButtonContent::builder()
-        .icon_name("document-save-symbolic")
-        .label(tr("Save to Channel…"))
-        .build();
-    let save_button = gtk::Button::builder()
-        .child(&save_content)
-        .action_name("win.save-to-channel")
-        .css_classes(["channel-save-button"])
-        .build();
-    let row = gtk::Box::builder()
-        .orientation(gtk::Orientation::Horizontal)
-        .spacing(28)
-        .build();
-    row.append(&channel_row);
-    row.append(&save_button);
-    section.append(&row);
-    let clamp = adw::Clamp::builder()
-        .maximum_size(params_view::CONTENT_WIDTH)
-        .tightening_threshold(params_view::CONTENT_TIGHTENING)
-        .margin_top(12)
-        .margin_bottom(4)
-        .child(&section)
-        .build();
-    (clamp, channel_buttons, save_button)
 }
 
 impl Ui {
@@ -215,7 +153,7 @@ impl Ui {
                 done,
                 total,
             } => trf(
-                "Reloading {channel} from the amp… {done} of {total}",
+                "Reading {channel}… {done} of {total}",
                 &[
                     ("channel", channel.label()),
                     ("done", &done.to_string()),
@@ -262,26 +200,11 @@ impl Ui {
         }
     }
 
-    pub(super) fn request_switch(self: &Rc<Self>, channel: Channel) {
-        if !self.can_write() || self.is_busy() {
-            return;
+    pub(super) fn request_switch(&self, channel: Channel) {
+        if self.can_play() {
+            self.park_sound();
+            self.send(Command::SwitchChannel(channel), Job::Switch(channel));
         }
-        if !self.is_dirty() {
-            tracing::info!(%channel, "temp unchanged, switching without asking");
-            self.switch_now(channel);
-            return;
-        }
-        tracing::info!(%channel, "temp edited, asking before switching");
-        let ui = Rc::clone(self);
-        dialogs::confirm_switch(&self.window, channel, move |choice| match choice {
-            SwitchChoice::Switch => ui.switch_now(channel),
-            SwitchChoice::SaveFirst => ui.prompt_save_preset(Some(channel)),
-        });
-    }
-
-    pub(super) fn switch_now(&self, channel: Channel) {
-        self.drop_pending_writes("switching channel");
-        self.send(Command::SwitchChannel(channel), Job::Switch(channel));
     }
 
     pub(super) fn refresh_stack(&self) {
@@ -300,7 +223,7 @@ impl Ui {
                 )));
             }
             (Some(_), Some(_)) => {
-                self.set_library_open(true);
+                self.show_columns(true);
                 self.stack.set_visible_child_name("editor");
                 return;
             }
@@ -321,54 +244,22 @@ impl Ui {
                 self.retry_button.set_visible(true);
             }
         }
-        self.set_library_open(false);
+        self.show_columns(false);
         self.stack.set_visible_child_name("status");
     }
 
-    fn set_library_open(&self, open: bool) {
-        if self.content_toggle.get_visible() == open {
-            return;
-        }
-        if open {
-            self.content_toggle.set_visible(true);
-            self.split.set_enable_show_gesture(true);
-            self.split.set_show_sidebar(self.sidebar_restore.get());
-        } else {
-            self.sidebar_restore.set(self.split.shows_sidebar());
-            self.split.set_show_sidebar(false);
-            self.split.set_enable_show_gesture(false);
-            self.content_toggle.set_visible(false);
-        }
-    }
-
     pub(super) fn refresh_header(&self) {
-        let dirty = self.is_dirty();
+        let playing = self.playing();
         let model = self.model.borrow();
-        let patch = model
-            .image
-            .as_ref()
-            .map(PatchImage::name)
-            .filter(|name| !name.is_empty());
-        let title = match patch {
-            Some(name) if dirty => trf("{name} • Edited", &[("name", &name)]),
-            Some(name) => name,
-            None => tr("AmpGhost"),
+        let title = match (&playing, model.channel) {
+            (Some(Playing::Stored), Some(Channel::Panel)) => tr("Panel"),
+            _ => model
+                .playing_name()
+                .map_or_else(|| tr("AmpGhost"), |name| readable_name(&name)),
         };
         self.title.set_title(&title);
-        let profile = model.device.as_ref().and_then(|device| device.profile);
-        for (channel, button) in &self.channel_buttons {
-            let active = model.channel == Some(*channel);
-            if active {
-                button.add_css_class("suggested-action");
-            } else {
-                button.remove_css_class("suggested-action");
-            }
-            button.set_visible(profile.is_some_and(|profile| profile.has_channel(*channel)));
-            button.set_tooltip_text(Some(&trf(
-                "Switch to {channel}",
-                &[("channel", channel.label())],
-            )));
-        }
+        self.title
+            .set_subtitle(&origin_text(playing.as_ref(), model.channel));
     }
 
     pub(super) fn show_other_senders(&self, senders: Vec<String>) {

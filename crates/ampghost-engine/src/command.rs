@@ -46,19 +46,33 @@ impl Envelope {
 pub enum Command {
     Detect,
     ReadTemp,
-    WriteTemp(PatchImage),
-    WriteParams(Vec<ParamWrite>),
-    WriteChain(u8),
+    WriteTemp {
+        image: PatchImage,
+        channel: Option<Channel>,
+    },
+    WriteParams {
+        writes: Vec<ParamWrite>,
+        channel: Option<Channel>,
+    },
+    WriteChain {
+        pattern: u8,
+        channel: Option<Channel>,
+    },
     TapTempo(TapTempo),
-    ClearTemp,
+    ClearTemp {
+        channel: Option<Channel>,
+    },
     SwitchChannel(Channel),
     BackupTemp {
         key: String,
+        channel: Option<Channel>,
     },
     ReadFullBackup,
     RestoreBackup {
         key: String,
+        channel: Option<Channel>,
     },
+    ReadStored(Channel),
     ReadStoredName(Channel),
     BackupChannel {
         channel: Channel,
@@ -94,6 +108,7 @@ pub enum Command {
     },
     ApplyPreset {
         key: String,
+        channel: Option<Channel>,
     },
     EditPreset(PresetEdit),
     DeletePreset {
@@ -307,6 +322,10 @@ pub enum Event {
         image: PatchImage,
     },
     FullBackupRead(FullBackup),
+    StoredRead {
+        channel: Channel,
+        image: PatchImage,
+    },
     StoredName {
         channel: Channel,
         name: String,
@@ -329,7 +348,7 @@ pub enum Event {
         name: String,
     },
     PresetsSaved {
-        names: Vec<String>,
+        keys: Vec<String>,
     },
     PresetEdited {
         key: String,

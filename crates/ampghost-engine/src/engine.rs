@@ -197,7 +197,7 @@ impl Engine {
     pub fn handle(&mut self, command: Command, sink: &mut dyn FnMut(Event)) {
         let follow = !matches!(
             command,
-            Command::Detect | Command::SwitchChannel(_) | Command::ClearTemp
+            Command::Detect | Command::SwitchChannel(_) | Command::ClearTemp { .. }
         );
         let detect = matches!(command, Command::Detect);
         if detect {
@@ -209,11 +209,15 @@ impl Engine {
             self.auto_connect = true;
         }
         let gone = result.as_ref().is_err_and(EngineError::is_disconnect);
+        let left = result.as_ref().is_err_and(EngineError::is_channel_left);
         let packets = self
             .session
             .as_mut()
             .map_or_else(Vec::new, Session::take_unsolicited);
-        let deferred = if follow {
+        let deferred = if left {
+            self.forward_unsolicited(packets, sink);
+            Vec::new()
+        } else if follow {
             packets
         } else {
             for packet in packets {
@@ -266,7 +270,15 @@ impl Engine {
             return;
         };
         let switched = session.follow_amp_switch(&packets);
-        for packet in packets.into_iter().chain(session.take_unsolicited()) {
+        let later = session.take_unsolicited();
+        for packet in packets {
+            sink(Event::Unsolicited(packet));
+        }
+        if switched.as_ref().is_err_and(EngineError::is_channel_left) {
+            self.forward_unsolicited(later, sink);
+            return;
+        }
+        for packet in later {
             sink(Event::Unsolicited(packet));
         }
         match switched {
@@ -285,25 +297,29 @@ impl Engine {
                 self.session = None;
                 self.detect().map(Event::Detected)
             }
-            Command::ReadTemp => self.session()?.read_temp().map(Event::TempRead),
-            Command::WriteTemp(image) => self
+            Command::ReadTemp => {
+                let session = self.session()?;
+                session.read_temp(session.channel()).map(Event::TempRead)
+            }
+            Command::WriteTemp { image, channel } => self
                 .session()?
-                .write_verified(&image, None, sink)
+                .write_verified(&image, None, channel, sink)
                 .map(Event::WriteVerified),
-            Command::WriteParams(writes) => {
-                self.write_params(&writes, sink).map(Event::WriteVerified)
-            }
-            Command::WriteChain(pattern) => {
-                self.write_chain(pattern, sink).map(Event::ChainWritten)
-            }
+            Command::WriteParams { writes, channel } => self
+                .write_params(&writes, channel, sink)
+                .map(Event::WriteVerified),
+            Command::WriteChain { pattern, channel } => self
+                .write_chain(pattern, channel, sink)
+                .map(Event::ChainWritten),
             Command::TapTempo(tap) => self.session()?.tap_tempo(tap).map(|()| Event::TempoTapped),
-            Command::ClearTemp => self.clear_temp(sink),
+            Command::ClearTemp { channel } => self.clear_temp(channel, sink),
             Command::SwitchChannel(channel) => self
                 .switch_channel(channel, sink)
                 .map(Event::ChannelSwitched),
-            Command::BackupTemp { key } => self.backup_temp(key),
+            Command::BackupTemp { key, channel } => self.backup_temp(key, channel),
             Command::ReadFullBackup => self.read_full_backup(sink).map(Event::FullBackupRead),
-            Command::RestoreBackup { key } => self.restore_backup(key, sink),
+            Command::RestoreBackup { key, channel } => self.restore_backup(key, channel, sink),
+            Command::ReadStored(channel) => self.read_stored_sound(channel, sink),
             Command::ReadStoredName(channel) => self.read_stored_name(channel),
             Command::BackupChannel { channel, stamp } => self.backup_channel(channel, &stamp, sink),
             Command::StoreToChannel {
@@ -331,7 +347,7 @@ impl Engine {
             } => self.save_imported_preset(name, image, note, replace),
             Command::SaveImportedPresets(presets) => self.save_imported_presets(presets),
             Command::ExportLiveset { keys, name } => self.export_liveset(&keys, &name),
-            Command::ApplyPreset { key } => self.apply_preset(key, sink),
+            Command::ApplyPreset { key, channel } => self.apply_preset(key, channel, sink),
             Command::EditPreset(edit) => self.edit_preset(edit),
             Command::DeletePreset { key } => {
                 validate_key(&key)?;
@@ -435,13 +451,18 @@ impl Engine {
     fn write_params(
         &mut self,
         writes: &[ParamWrite],
+        channel: Option<Channel>,
         sink: &mut dyn FnMut(Event),
     ) -> Result<WriteOutcome, EngineError> {
         let table = ampghost_params::table()?;
         let session = self.session()?;
         let links = session.profile()?.verify_rules.linked_types;
-        let current = session.read_temp()?;
+        let current = session.read_temp(channel)?;
         let target = apply_param_writes(table, &current, writes, links)?;
+        for write in writes {
+            let offset = table.get(&write.id)?.patch_offset()?;
+            tracing::info!(id = %write.id, value = write.value, %offset, "param");
+        }
         let changed: Vec<PatchOffset> = target.differing_offsets(&current);
         if changed.is_empty() {
             return Ok(WriteOutcome {
@@ -452,19 +473,20 @@ impl Engine {
             });
         }
         let offsets = whole_param_offsets(table, writes, &changed)?;
-        session.write_verified(&target, Some(&offsets), sink)
+        session.write_verified(&target, Some(&offsets), channel, sink)
     }
 
     fn write_chain(
         &mut self,
         pattern: u8,
+        channel: Option<Channel>,
         sink: &mut dyn FnMut(Event),
     ) -> Result<ChainOutcome, EngineError> {
         let session = self.session()?;
         let profile = session.profile()?;
         let chain_start = profile.write_order.effect_chain.start().linear();
         let pattern_at = profile.chain_pattern.linear();
-        let current = session.read_temp()?;
+        let current = session.read_temp(channel)?;
         let target = profile.with_chain_pattern(&current, pattern)?;
         let previous = profile
             .chain_pattern_of(&current)
@@ -483,7 +505,7 @@ impl Engine {
             });
         }
         tracing::info!(from = previous, to = pattern, "writing chain pattern");
-        let (packets, image) = session.write_chain(&target, sink)?;
+        let (packets, image) = session.write_chain(&target, channel, sink)?;
         let actual = profile
             .chain_pattern_of(&image)
             .ok_or(ProtocolError::OutsideLayout(pattern_at))?;
@@ -596,17 +618,21 @@ impl Engine {
         Ok(())
     }
 
-    fn backup_temp(&mut self, key: String) -> Result<Event, EngineError> {
+    fn backup_temp(&mut self, key: String, channel: Option<Channel>) -> Result<Event, EngineError> {
         validate_key(&key)?;
         let session = self.session()?;
         let profile = session.profile()?;
-        let image = session.read_temp()?;
+        let image = session.read_temp(channel)?;
         let bytes = encode_syx(&image, profile.format)?;
         self.backups.write(&key, &bytes)?;
         Ok(Event::BackupSaved { key, image })
     }
 
-    fn clear_temp(&mut self, sink: &mut dyn FnMut(Event)) -> Result<Event, EngineError> {
+    fn clear_temp(
+        &mut self,
+        channel: Option<Channel>,
+        sink: &mut dyn FnMut(Event),
+    ) -> Result<Event, EngineError> {
         let stamp: String = self
             .clock
             .timestamp()
@@ -622,7 +648,7 @@ impl Engine {
         let bytes = encode_syx(&current, profile.format)?;
         self.backups.write(&key, &bytes)?;
         tracing::info!(%key, "temp backed up before clearing");
-        let image = self.session()?.clear_temp(sink)?;
+        let image = self.session()?.clear_temp(channel, sink)?;
         Ok(Event::TempCleared { key, image })
     }
 
@@ -645,7 +671,9 @@ impl Engine {
         if let Some(row) = profile.reload_row(channel) {
             match self.reload_stored(channel, row, sink) {
                 Ok(outcome) => return Ok(outcome),
-                Err(error) if error.is_disconnect() => return Err(error),
+                Err(error) if error.is_disconnect() || error.is_channel_left() => {
+                    return Err(error);
+                }
                 Err(error) => {
                     tracing::warn!(%channel, row, error = &error as &dyn std::error::Error, "stored reload failed, bouncing");
                 }
@@ -678,14 +706,14 @@ impl Engine {
         sink(Event::Progress(Stage::ReadingTemp));
         let session = self.session()?;
         let profile = session.profile()?;
-        let previous = session.read_temp()?;
+        let previous = session.read_temp(Some(channel))?;
         keep_status(profile, &previous, &mut image)?;
         let bytes = encode_syx(&previous, profile.format)?;
         self.backups.write(&key, &bytes)?;
         tracing::info!(%key, "temp backed up before reload");
         let session = self.session()?;
         let program = session.read_program_change_map()?.program(channel);
-        let written = session.write_verified(&image, None, sink)?;
+        let written = session.write_verified(&image, None, Some(channel), sink)?;
         Ok(SwitchOutcome {
             channel,
             program,
@@ -736,6 +764,51 @@ impl Engine {
         Ok(image)
     }
 
+    fn read_stored_sound(
+        &mut self,
+        channel: Channel,
+        sink: &mut dyn FnMut(Event),
+    ) -> Result<Event, EngineError> {
+        let session = self.session()?;
+        let row = session.profile()?.store_target(channel)?;
+        if session.known_temp().is_none() {
+            session.read_temp(None)?;
+        }
+        let mut stored =
+            self.read_stored(row, false, sink, &mut |done, total| Stage::ReadingStored {
+                channel,
+                done,
+                total,
+            })?;
+        let session = self.session()?;
+        let profile = session.profile()?;
+        let temp = session.known_temp().ok_or(EngineError::TempUnknown)?;
+        keep_status(profile, &temp, &mut stored)?;
+        let report = verify(&temp, &stored, &profile.store_compare);
+        let differing = report
+            .mismatches
+            .iter()
+            .take(16)
+            .map(|byte| {
+                format!(
+                    "{}: plays {:02X}, stored {:02X}",
+                    byte.offset, byte.expected, byte.actual
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        tracing::info!(
+            %channel,
+            row,
+            name = %stored.name(),
+            bytes = report.mismatches.len(),
+            %differing,
+            "stored sound compared with the one playing"
+        );
+        let image = if report.is_ok() { temp } else { stored };
+        Ok(Event::StoredRead { channel, image })
+    }
+
     fn read_stored_name(&mut self, channel: Channel) -> Result<Event, EngineError> {
         let session = self.session()?;
         let profile = session.profile()?;
@@ -776,7 +849,7 @@ impl Engine {
         validate_key(&key)?;
         let session = self.session()?;
         if session.known_temp().is_none() {
-            session.read_temp()?;
+            session.read_temp(None)?;
         }
         let image = self.read_stored(row, true, sink, &mut |done, total| {
             Stage::BackingUpChannel {
@@ -1023,10 +1096,13 @@ impl Engine {
     fn restore_backup(
         &mut self,
         key: String,
+        channel: Option<Channel>,
         sink: &mut dyn FnMut(Event),
     ) -> Result<Event, EngineError> {
         let image = self.load_backup(&key)?;
-        let outcome = self.session()?.write_verified(&image, None, sink)?;
+        let outcome = self
+            .session()?
+            .write_verified(&image, None, channel, sink)?;
         Ok(Event::Restored { key, outcome })
     }
 
@@ -1040,7 +1116,7 @@ impl Engine {
         let timestamp = self.clock.timestamp();
         let session = self.session()?;
         let profile = session.profile()?;
-        let mut image = session.read_temp()?;
+        let mut image = session.read_temp(session.channel())?;
         ampghost_params::conform_to_official(&mut image)?;
         image.set_name(&name)?;
         let preset = Preset::new(profile.name, timestamp, image).with_note(note);
@@ -1098,18 +1174,22 @@ impl Engine {
         &mut self,
         presets: Vec<ImportedPreset>,
     ) -> Result<Event, EngineError> {
-        let mut names = Vec::new();
-        for preset in presets {
-            self.save_imported_preset(
-                preset.name.clone(),
-                preset.image,
-                preset.note,
-                preset.replace,
-            )?;
-            names.push(preset.name);
+        let mut keys = Vec::new();
+        for ImportedPreset {
+            name,
+            image,
+            note,
+            replace,
+        } in presets
+        {
+            if let Event::PresetSaved { key, .. } =
+                self.save_imported_preset(name, image, note, replace)?
+            {
+                keys.push(key);
+            }
         }
-        tracing::info!(saved = names.len(), "imported presets saved");
-        Ok(Event::PresetsSaved { names })
+        tracing::info!(saved = keys.len(), "imported presets saved");
+        Ok(Event::PresetsSaved { keys })
     }
 
     fn export_liveset(&self, keys: &[String], name: &str) -> Result<Event, EngineError> {
@@ -1151,7 +1231,7 @@ impl Engine {
         let (mut image, model) = if replace_sound {
             let session = self.session()?;
             let profile = session.profile()?;
-            let mut image = session.read_temp()?;
+            let mut image = session.read_temp(session.channel())?;
             ampghost_params::conform_to_official(&mut image)?;
             (image, profile.name.to_owned())
         } else {
@@ -1176,6 +1256,7 @@ impl Engine {
     fn apply_preset(
         &mut self,
         key: String,
+        channel: Option<Channel>,
         sink: &mut dyn FnMut(Event),
     ) -> Result<Event, EngineError> {
         validate_key(&key)?;
@@ -1189,7 +1270,7 @@ impl Engine {
         if other_model {
             tracing::warn!(model = %preset.model, "preset was saved for a different model");
         }
-        let outcome = session.write_verified(&preset.image, None, sink)?;
+        let outcome = session.write_verified(&preset.image, None, channel, sink)?;
         Ok(Event::PresetApplied {
             key,
             name: preset.name(),
@@ -1214,7 +1295,6 @@ pub fn apply_param_writes(
         for (distance, byte) in (0_u32..).zip(param.encode(write.value)?) {
             target.set(offset.plus(distance), byte)?;
         }
-        tracing::info!(id = %write.id, value = write.value, %offset, "param");
     }
     link_variant_types(current, &mut target, links)?;
     Ok(target)

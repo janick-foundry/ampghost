@@ -22,6 +22,7 @@ pub(crate) struct Session {
     program_change_ready: Option<Instant>,
     temp_sent_by_amp: bool,
     editor_mode: bool,
+    channel: Option<Channel>,
     temp: Option<PatchImage>,
 }
 
@@ -58,6 +59,7 @@ impl Session {
                     program_change_ready: None,
                     temp_sent_by_amp: false,
                     editor_mode: false,
+                    channel: None,
                     temp: None,
                 });
             }
@@ -78,12 +80,31 @@ impl Session {
         })
     }
 
-    fn decode(&self, bytes: &[u8]) -> Result<Incoming, ProtocolError> {
-        match self.device.profile {
-            Some(profile) => profile.decode(bytes),
-            None => Ok(Identity::parse(bytes)
-                .map_or_else(|_| Incoming::Other(bytes.to_vec()), Incoming::Identity)),
+    pub(crate) fn channel(&self) -> Option<Channel> {
+        self.channel
+    }
+
+    fn check_still_on(&self, channel: Option<Channel>) -> Result<(), EngineError> {
+        match (channel, self.channel) {
+            (Some(left), Some(current)) if left != current => {
+                Err(EngineError::ChannelLeft { left, current })
+            }
+            _ => Ok(()),
         }
+    }
+
+    fn decode(&mut self, bytes: &[u8]) -> Result<Incoming, ProtocolError> {
+        let Some(profile) = self.device.profile else {
+            return Ok(Identity::parse(bytes)
+                .map_or_else(|_| Incoming::Other(bytes.to_vec()), Incoming::Identity));
+        };
+        let message = profile.decode(bytes)?;
+        if let Incoming::Dt1(packet) = &message
+            && packet.address() == profile.current_channel
+        {
+            self.channel = parse_current_channel(packet.data()).ok();
+        }
+        Ok(message)
     }
 
     fn send_request(&mut self, request: Rq1) -> Result<(), EngineError> {
@@ -256,12 +277,16 @@ impl Session {
         }
     }
 
-    pub(crate) fn read_temp(&mut self) -> Result<PatchImage, EngineError> {
+    pub(crate) fn read_temp(
+        &mut self,
+        channel: Option<Channel>,
+    ) -> Result<PatchImage, EngineError> {
+        self.check_still_on(channel)?;
         let started = self.clock.now();
         let attempts = self.timings.read_attempts.max(1);
         let mut attempt = 1;
         let result = loop {
-            match self.read_temp_once() {
+            match self.read_temp_once(channel) {
                 Err(error) if attempt < attempts && read_can_retry(&error) => {
                     tracing::warn!(
                         error = &error as &dyn std::error::Error,
@@ -275,6 +300,7 @@ impl Session {
         };
         self.hold_off_program_change();
         let image = result?;
+        self.check_still_on(channel)?;
         self.temp = Some(image.clone());
         tracing::debug!(
             attempt,
@@ -284,10 +310,11 @@ impl Session {
         Ok(image)
     }
 
-    fn read_temp_once(&mut self) -> Result<PatchImage, EngineError> {
+    fn read_temp_once(&mut self, channel: Option<Channel>) -> Result<PatchImage, EngineError> {
         let profile = self.profile()?;
         let request = profile.read_temp_request();
         self.drain(self.timings.pre_request_drain)?;
+        self.check_still_on(channel)?;
         self.discard_superseded(request);
         self.send_request(request)?;
         let deadline = self.clock.now() + self.timings.read_timeout;
@@ -372,7 +399,7 @@ impl Session {
         }
         tracing::info!(%channel, missing, "amp dump incomplete, reading temp after hold-off");
         self.wait_for_program_change(&mut |_| {})?;
-        let temp = self.read_temp()?;
+        let temp = self.read_temp(Some(channel))?;
         Ok(Some(AmpSwitch {
             channel,
             temp,
@@ -421,15 +448,23 @@ impl Session {
         Ok(ProgramChangeMap::parse(&bytes)?)
     }
 
-    fn send_packets(&mut self, packets: &[Dt1]) -> Result<(), EngineError> {
+    fn send_packets(
+        &mut self,
+        packets: &[Dt1],
+        channel: Option<Channel>,
+    ) -> Result<(), EngineError> {
         let profile = self.profile()?;
         for packet in packets {
             profile.check_write(packet)?;
         }
         for packet in packets {
+            self.check_still_on(channel)?;
             tracing::debug!(%packet, "write");
             self.transport.send(&profile.encode_write(packet))?;
             self.drain(self.timings.packet_gap)?;
+            if let Err(EngineError::ChannelLeft { left, current }) = self.check_still_on(channel) {
+                return Err(EngineError::ChannelOverwritten { left, current });
+            }
         }
         self.hold_off_program_change();
         Ok(())
@@ -464,14 +499,14 @@ impl Session {
 
     pub(crate) fn enter_editor_mode(&mut self) -> Result<(), EngineError> {
         let profile = self.profile()?;
-        self.send_packets(&[profile.editor_mode_on()?])?;
+        self.send_packets(&[profile.editor_mode_on()?], None)?;
         self.editor_mode = true;
         Ok(())
     }
 
     pub(crate) fn tap_tempo(&mut self, tap: TapTempo) -> Result<(), EngineError> {
         let profile = self.profile()?;
-        self.send_packets(&[profile.tap_packet(tap)?])
+        self.send_packets(&[profile.tap_packet(tap)?], None)
     }
 
     pub(crate) fn leave_editor_mode(&mut self) -> Result<bool, EngineError> {
@@ -561,10 +596,12 @@ impl Session {
 
     pub(crate) fn clear_temp(
         &mut self,
+        channel: Option<Channel>,
         sink: &mut dyn FnMut(Event),
     ) -> Result<PatchImage, EngineError> {
         let profile = self.profile()?;
         let packet = profile.clear_packet()?;
+        self.check_still_on(channel)?;
         if !self.editor_mode {
             sink(Event::Progress(Stage::EditorMode));
             self.enter_editor_mode()?;
@@ -572,6 +609,7 @@ impl Session {
             self.drain_until_quiet()?;
         }
         self.wait_for_program_change(&mut |_| {})?;
+        self.check_still_on(channel)?;
         tracing::info!(%packet, "clearing temp, sent once");
         self.transport.send(&profile.encode_write(&packet))?;
         self.temp = None;
@@ -583,7 +621,7 @@ impl Session {
         tracing::info!(%reply, millis = waited.as_millis(), "clear echo");
         self.collect_dump()?;
         sink(Event::Progress(Stage::ReadingTemp));
-        self.read_temp()
+        self.read_temp(channel)
     }
 
     fn wait_for_echo(&mut self, address: Address) -> Result<Option<(Dt1, Duration)>, EngineError> {
@@ -624,8 +662,10 @@ impl Session {
         &mut self,
         target: &PatchImage,
         offsets: Option<&[PatchOffset]>,
+        channel: Option<Channel>,
         sink: &mut dyn FnMut(Event),
     ) -> Result<WriteOutcome, EngineError> {
+        self.check_still_on(channel)?;
         let profile = self.profile()?;
         let conformed;
         let target = if offsets.is_some() {
@@ -650,10 +690,10 @@ impl Session {
         };
         let mut packets = plan.len();
         sink(Event::Progress(Stage::Writing { packets }));
-        self.send_packets(&plan)?;
+        self.send_packets(&plan, channel)?;
         self.drain(self.timings.settle)?;
         sink(Event::Progress(Stage::Verifying { attempt: 1 }));
-        let actual = self.read_temp()?;
+        let actual = self.read_temp(channel)?;
         let report = verify(target, &actual, &profile.verify_rules);
         if report.is_ok() {
             return Ok(WriteOutcome {
@@ -680,10 +720,10 @@ impl Session {
         sink(Event::Progress(Stage::Rewriting {
             bytes: report.mismatches.len(),
         }));
-        self.send_packets(&retry)?;
+        self.send_packets(&retry, channel)?;
         self.drain(self.timings.settle)?;
         sink(Event::Progress(Stage::Verifying { attempt: 2 }));
-        let actual = self.read_temp()?;
+        let actual = self.read_temp(channel)?;
         let report = verify(target, &actual, &profile.verify_rules);
         if report.is_ok() {
             Ok(WriteOutcome {
@@ -702,6 +742,7 @@ impl Session {
     pub(crate) fn write_chain(
         &mut self,
         target: &PatchImage,
+        channel: Option<Channel>,
         sink: &mut dyn FnMut(Event),
     ) -> Result<(usize, PatchImage), EngineError> {
         let profile = self.profile()?;
@@ -709,10 +750,10 @@ impl Session {
         self.editor_mode_on(sink)?;
         let packets = plan.len();
         sink(Event::Progress(Stage::Writing { packets }));
-        self.send_packets(&plan)?;
+        self.send_packets(&plan, channel)?;
         self.drain(self.timings.settle)?;
         sink(Event::Progress(Stage::Verifying { attempt: 1 }));
-        let actual = self.read_temp()?;
+        let actual = self.read_temp(channel)?;
         Ok((packets, actual))
     }
 
@@ -728,11 +769,13 @@ impl Session {
         let map = self.read_program_change_map()?;
         let program = map.program(channel);
         tracing::info!(%channel, program, "program change map");
+        let from = self.channel;
         let mut actual = None;
         for attempt in 1..=self.timings.channel_attempts {
             if !self.temp_sent_by_amp {
                 self.wait_for_program_change(sink)?;
             }
+            self.check_still_on(from)?;
             sink(Event::Progress(Stage::ProgramChange { program, attempt }));
             self.transport.send(&program_change(program))?;
             self.hold_off_program_change();
@@ -770,7 +813,7 @@ impl Session {
             if current == channel {
                 self.drain(self.timings.channel_settle)?;
                 sink(Event::Progress(Stage::ReadingTemp));
-                let temp = self.read_temp()?;
+                let temp = self.read_temp(Some(channel))?;
                 return Ok(SwitchOutcome {
                     channel,
                     program,

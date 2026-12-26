@@ -18,7 +18,8 @@ use crate::library::{numbered_name, shown_name};
 use crate::report;
 
 use super::Ui;
-use super::model::Trial;
+use super::model::{Cleared, Playing, Trial};
+use super::undo::Undo;
 
 struct BatchItem {
     position: usize,
@@ -27,10 +28,15 @@ struct BatchItem {
     note: Option<String>,
 }
 
+struct Planned {
+    preset: ImportedPreset,
+    tone: PatchImage,
+}
+
 #[derive(Default)]
 struct Batch {
     pending: VecDeque<BatchItem>,
-    planned: Vec<ImportedPreset>,
+    planned: Vec<Planned>,
     taken: Vec<(String, Option<String>)>,
     total: usize,
     skipped: usize,
@@ -42,23 +48,26 @@ impl Batch {
         let position = self
             .planned
             .iter()
-            .position(|planned| planned.name.eq_ignore_ascii_case(name))?;
-        self.planned.remove(position).replace
+            .position(|planned| planned.preset.name.eq_ignore_ascii_case(name))?;
+        self.planned.remove(position).preset.replace
     }
 
     fn plan(&mut self, item: BatchItem, replace: Option<String>) {
-        let mut image = item.image;
+        let mut image = item.image.clone();
         if let Err(error) = image.set_name(&item.name) {
             tracing::warn!(name = %item.name, %error, "imported patch name rejected");
             self.failed += 1;
             return;
         }
         self.taken.push((item.name.clone(), None));
-        self.planned.push(ImportedPreset {
-            name: item.name,
-            image,
-            note: item.note,
-            replace,
+        self.planned.push(Planned {
+            preset: ImportedPreset {
+                name: item.name,
+                image,
+                note: item.note,
+                replace,
+            },
+            tone: item.image,
         });
     }
 }
@@ -78,28 +87,35 @@ impl Ui {
     }
 
     pub(super) fn backup_then(&self, follow_up: FollowUp) -> String {
-        self.flush_writes_now();
+        let channel = self.channel();
         let reason = match follow_up {
             FollowUp::ApplyPreset { .. } => "preset",
-            FollowUp::PutBack(_) => "put-back",
+            FollowUp::PlayTemp => "temp",
             FollowUp::SendTone { .. } => "import",
         };
         let key = format!("auto-before-{reason}-{}.syx", Self::timestamp());
         self.send(
-            Command::BackupTemp { key: key.clone() },
+            Command::BackupTemp {
+                key: key.clone(),
+                channel,
+            },
             Job::Backup(follow_up),
         );
         key
     }
 
     pub(super) fn run_follow_up(&self, follow_up: FollowUp) {
+        let channel = self.channel();
         match follow_up {
             FollowUp::ApplyPreset { key, name } => {
-                self.send(Command::ApplyPreset { key }, Job::ApplyPreset(name));
+                self.send(
+                    Command::ApplyPreset { key, channel },
+                    Job::ApplyPreset(name),
+                );
             }
-            FollowUp::PutBack(image) => self.send(Command::WriteTemp(image), Job::PutBack),
+            FollowUp::PlayTemp => self.write_waiting_temp(),
             FollowUp::SendTone { image, name } => {
-                self.send(Command::WriteTemp(image), Job::SendTone(name));
+                self.send(Command::WriteTemp { image, channel }, Job::SendTone(name));
             }
         }
     }
@@ -114,63 +130,69 @@ impl Ui {
                 ui.toast(&tr("The amp is busy, try again"));
                 return;
             }
+            ui.set_temp_aside();
             ui.drop_pending_writes("clearing the sound");
-            ui.send(Command::ClearTemp, Job::ClearSound);
+            let channel = ui.channel();
+            ui.send(Command::ClearTemp { channel }, Job::ClearSound);
         });
     }
 
-    pub(super) fn on_cleared(&self, key: &str, image: PatchImage) {
-        self.set_image(image);
-        tracing::info!(%key, "temp cleared");
+    pub(super) fn on_cleared(self: &Rc<Self>, backup: String, image: PatchImage) {
+        tracing::info!(%backup, "temp cleared");
+        let cleared = self.count_as_cleared(backup, &image);
+        self.on_temp_read(image);
         let title = tr("Sound cleared");
-        self.window
-            .upcast_ref::<gtk::Widget>()
-            .announce(&title, gtk::AccessibleAnnouncementPriority::Medium);
-        let toast = adw::Toast::builder()
-            .title(&title)
-            .use_markup(false)
-            .button_label(tr("Undo"))
-            .action_name("win.undo-clear")
-            .action_target(&key.to_variant())
-            .timeout(10)
-            .build();
-        self.toasts.add_toast(toast);
+        self.announce(&title);
+        if let Some(cleared) = cleared {
+            self.offer_undo(&title, Undo::Clear(cleared));
+        }
     }
 
-    pub(super) fn undo_clear(&self, key: String) {
-        if !self.can_write() || self.is_busy() {
-            return;
+    fn count_as_cleared(&self, backup: String, image: &PatchImage) -> Option<Cleared> {
+        let mut model = self.model.borrow_mut();
+        let cleared = Cleared {
+            channel: model.channel?,
+            backup,
+            baseline: model.baseline.clone()?,
+            source: model.source.clone(),
+            waiting: model.waiting.clone(),
+            replaced_by: image.clone(),
+        };
+        model.count_as_change_of_stored();
+        if model.row_of(image) == Some(Playing::Temp) {
+            model.waiting = None;
         }
-        self.drop_pending_writes("undoing the clear");
-        self.send(Command::RestoreBackup { key }, Job::UndoClear);
+        Some(cleared)
     }
 
-    pub(super) fn on_restored(&self, job: Option<&Job>, key: &str, outcome: WriteOutcome) {
-        if job == Some(&Job::UndoClear) {
-            self.set_image(outcome.image);
-        } else {
-            self.set_clean_image(outcome.image);
-        }
+    pub(super) fn restore_sound(&self, backup: String) {
+        let channel = self.channel();
+        self.send(
+            Command::RestoreBackup {
+                key: backup,
+                channel,
+            },
+            Job::RestoreSound,
+        );
+    }
+
+    pub(super) fn on_restored(&self, key: &str, outcome: WriteOutcome) {
+        self.set_image(outcome.image);
         tracing::info!(%key, "restored to temp");
-        if job == Some(&Job::RestoreTone) {
-            self.toast(&tr("Put back the sound from before the import"));
-        }
+        self.announce(&tr("Put back the previous sound"));
     }
 
     pub(super) fn on_clear_failed(&self, job: &Job, error: &EngineError) {
-        let text = if *job == Job::UndoClear {
-            trf(
-                "Could not put the sound back: {error}",
-                &[("error", &report::chain(error))],
-            )
+        let reason = report::chain(error);
+        let text = if *job == Job::ClearSound {
+            trf("Could not clear the sound: {error}", &[("error", &reason)])
         } else {
             trf(
-                "Could not clear the sound: {error}",
-                &[("error", &report::chain(error))],
+                "Could not put the sound back: {error}",
+                &[("error", &reason)],
             )
         };
-        self.toast(&text);
-        self.send(Command::ReadTemp, Job::ReadTemp);
+        self.on_play_failed(&text, error);
     }
 
     pub(super) fn file_filter(name: &str, suffix: &str) -> (gio::ListStore, gtk::FileFilter) {
@@ -326,7 +348,6 @@ impl Ui {
                 })
                 .collect(),
         );
-        self.model.borrow_mut().trial = Trial::Open;
         let try_ui = Rc::clone(self);
         let try_tones = Rc::clone(&tones);
         let choice_ui = Rc::clone(self);
@@ -338,23 +359,15 @@ impl Ui {
                     try_ui.try_tone(image.clone());
                 }
             }),
-            on_choice: Box::new(move |index, choice| {
-                choice_ui.model.borrow_mut().trial.close(false);
-                match choice {
-                    ImportChoice::Save { name, note } => {
-                        if let Some(Some((image, _))) = tones.get(index) {
-                            choice_ui.save_imported(image.clone(), &name, note);
-                        }
+            on_choice: Box::new(move |index, choice| match choice {
+                ImportChoice::Save { name, note } => {
+                    if let Some(Some((image, _))) = tones.get(index) {
+                        choice_ui.save_imported(image.clone(), &name, note);
                     }
-                    ImportChoice::SaveAll => choice_ui.save_all(&tones),
                 }
+                ImportChoice::SaveAll => choice_ui.save_all(&tones),
             }),
-            on_cancel: Box::new(move || {
-                let restore = cancel_ui.model.borrow_mut().trial.close(true);
-                if let Some(key) = restore {
-                    cancel_ui.send(Command::RestoreBackup { key }, Job::RestoreTone);
-                }
-            }),
+            on_cancel: Box::new(move || cancel_ui.cancel_trial()),
         };
         dialogs::import_preset(&self.window, file, actions);
     }
@@ -372,10 +385,36 @@ impl Ui {
         };
         let tried = matches!(self.model.borrow().trial, Trial::Tried(_));
         if tried {
-            self.send(Command::WriteTemp(image), Job::SendTone(label));
+            let channel = self.channel();
+            self.send(Command::WriteTemp { image, channel }, Job::SendTone(label));
         } else {
+            self.set_temp_aside();
             self.model.borrow_mut().trial = Trial::BackingUp;
+            self.flush_writes_now();
             self.backup_then(FollowUp::SendTone { image, name: label });
+        }
+    }
+
+    pub(super) fn on_backed_up(&self, job: Option<Job>, key: String) {
+        let Some(Job::Backup(follow_up)) = job else {
+            tracing::info!(%key, "temp backed up");
+            return;
+        };
+        if matches!(follow_up, FollowUp::SendTone { .. }) {
+            let mut model = self.model.borrow_mut();
+            if model.trial != Trial::BackingUp {
+                tracing::info!(%key, "the trial ended before the tone was sent");
+                return;
+            }
+            model.trial = Trial::Tried(key);
+        }
+        self.run_follow_up(follow_up);
+    }
+
+    pub(super) fn cancel_trial(&self) {
+        let trial = std::mem::take(&mut self.model.borrow_mut().trial);
+        if let Trial::Tried(backup) = trial {
+            self.restore_sound(backup);
         }
     }
 
@@ -460,6 +499,7 @@ impl Ui {
                     Conflict::Skip => batch.skipped += 1,
                     Conflict::Cancel => {
                         ui.toast(&tr("Import cancelled, nothing was saved"));
+                        ui.cancel_trial();
                         return;
                     }
                 }
@@ -473,14 +513,31 @@ impl Ui {
     fn finish_batch(&self, batch: Batch) {
         if batch.planned.is_empty() {
             self.toast(&tr("Nothing was saved"));
+            self.cancel_trial();
             return;
         }
         if !self.library_ready() {
             return;
         }
+        self.commit_deletion();
+        self.model.borrow_mut().end_trial();
+        let (presets, tones): (Vec<_>, Vec<_>) = batch
+            .planned
+            .into_iter()
+            .map(|planned| {
+                let tone = (planned.preset.name.clone(), planned.tone);
+                (planned.preset, tone)
+            })
+            .unzip();
+        let replaced = presets
+            .iter()
+            .filter_map(|preset| preset.replace.clone())
+            .collect();
         self.send(
-            Command::SaveImportedPresets(batch.planned),
+            Command::SaveImportedPresets(presets),
             Job::SaveTones {
+                tones,
+                replaced,
                 skipped: batch.skipped,
                 failed: batch.failed,
             },
@@ -496,8 +553,11 @@ impl Ui {
             let mut renamed = image.clone();
             if let Err(error) = renamed.set_name(&name) {
                 ui.toast(&report::chain(&error));
+                ui.cancel_trial();
                 return;
             }
+            ui.commit_deletion();
+            ui.model.borrow_mut().end_trial();
             ui.send(
                 Command::SaveImportedPreset {
                     name: name.clone(),
@@ -505,7 +565,10 @@ impl Ui {
                     note: note.clone(),
                     replace,
                 },
-                Job::SaveTone(name),
+                Job::SaveTone {
+                    name,
+                    image: image.clone(),
+                },
             );
         });
     }

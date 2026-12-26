@@ -7,8 +7,8 @@ use std::sync::atomic::AtomicBool;
 
 use adw::prelude::*;
 use ampghost_engine::{
-    AmpSwitch, Command, DetectReport, EngineError, EngineHandle, Envelope, Event, ParamWrite,
-    RequestId, SwitchOutcome, WriteOutcome, apply_param_writes,
+    AmpSwitch, Command, DetectReport, EngineError, EngineHandle, Envelope, Event, RequestId,
+    SwitchOutcome, WriteOutcome,
 };
 use ampghost_params::ParamTable;
 use ampghost_protocol::{
@@ -23,26 +23,31 @@ use crate::blocks;
 use crate::bridge;
 use crate::dialogs;
 use crate::i18n::{tr, trf};
-use crate::jobs::{FollowUp, Job, Jobs};
+use crate::jobs::{Job, Jobs};
 use crate::params_view::ParamsView;
 use crate::report;
 use crate::tuner;
 
 mod chain;
+mod channels;
 mod detail;
 mod layout;
 mod model;
-mod sidebar;
+mod presets;
+mod sound;
+mod sounds;
 mod status;
 mod store;
 mod transfer;
+mod undo;
 
 use chain::{Card, build_blocks_row, chain_picker};
+use channels::ChannelColumn;
 use detail::{build_detail, build_editor};
 use layout::Layout;
-use model::{Held, Model, Trial, editable_differs, writable};
-use sidebar::{build_sidebar, build_split};
-use status::{build_channels, build_header, build_shared_banner, build_status_page};
+use model::{Model, Source, Trial, writable};
+use sounds::SoundColumn;
+use status::{build_header, build_shared_banner, build_status_page};
 
 type Handler = Box<dyn Fn(&Rc<Ui>)>;
 
@@ -55,18 +60,17 @@ pub struct Ui {
     status_label: gtk::Label,
     light: gtk::Box,
     shared_banner: adw::Banner,
-    channel_buttons: Vec<(Channel, gtk::Button)>,
-    save_button: gtk::Button,
+    channels: ChannelColumn,
+    channel_split: adw::OverlaySplitView,
+    sounds: SoundColumn,
+    sound_split: adw::OverlaySplitView,
+    sounds_open: Cell<bool>,
     backups_dir: PathBuf,
     cancel: Arc<AtomicBool>,
     save_cancelled: Cell<bool>,
-    save_dialog: RefCell<Option<store::SaveDialog>>,
     progress: RefCell<Option<store::Progress>>,
     store_result: RefCell<Option<adw::AlertDialog>>,
     stack: gtk::Stack,
-    split: adw::OverlaySplitView,
-    content_toggle: gtk::Revealer,
-    sidebar_restore: Cell<bool>,
     tuner_sharps: Rc<Cell<bool>>,
     status_page: adw::StatusPage,
     retry_button: gtk::Button,
@@ -78,12 +82,6 @@ pub struct Ui {
     detail_title: gtk::Label,
     detail_subtitle: gtk::Label,
     detail_clamp: adw::Clamp,
-    preset_list: adw::Sidebar,
-    preset_search: gtk::SearchEntry,
-    preset_empty: gtk::Label,
-    preset_filter: gtk::CustomFilter,
-    preset_menu: gio::Menu,
-    sidebar: gtk::Box,
     settings: Option<gio::Settings>,
     engine: RefCell<Option<EngineHandle>>,
     model: RefCell<Model>,
@@ -97,8 +95,9 @@ pub struct Ui {
     cards: RefCell<Vec<Card>>,
     chain_keys: RefCell<Vec<&'static str>>,
     latest_toast: RefCell<Option<adw::Toast>>,
+    offer: RefCell<Option<undo::Offer>>,
+    returning: Cell<bool>,
     params: RefCell<Option<ParamsView>>,
-    search_text: Rc<RefCell<String>>,
 }
 
 pub fn present(app: &adw::Application) -> Result<()> {
@@ -149,16 +148,8 @@ fn install_actions(app: &adw::Application, ui: &Rc<Ui>) {
         Box::new(|ui| ui.send_when_idle(Command::Detect, Job::Detect)),
     );
     simple("tuner", Box::new(|ui| ui.open_tuner()));
-    simple("save-to-channel", Box::new(Ui::prompt_save_to_channel));
+    simple("save-to-channel", Box::new(Ui::save_to_channel));
     simple("clear-sound", Box::new(Ui::prompt_clear_sound));
-    let undo_clear = gio::SimpleAction::new("undo-clear", Some(glib::VariantTy::STRING));
-    let undo_clear_ui = Rc::clone(ui);
-    undo_clear.connect_activate(move |_, parameter| {
-        if let Some(key) = parameter.and_then(glib::Variant::get::<String>) {
-            undo_clear_ui.undo_clear(key);
-        }
-    });
-    ui.window.add_action(&undo_clear);
     let show_backup = gio::SimpleAction::new("show-backup", Some(glib::VariantTy::STRING));
     let show_ui = Rc::clone(ui);
     show_backup.connect_activate(move |_, parameter| {
@@ -167,50 +158,35 @@ fn install_actions(app: &adw::Application, ui: &Rc<Ui>) {
         }
     });
     ui.window.add_action(&show_backup);
-    simple("put-back-edits", Box::new(|ui| ui.put_back_edits()));
     simple("backup-amp", Box::new(Ui::choose_backup_file));
     simple("import-tone", Box::new(Ui::choose_tone_file));
     simple("export-presets", Box::new(Ui::prompt_export));
-    simple(
-        "save-preset",
-        Box::new(|ui| {
-            if !ui.is_busy() {
-                ui.prompt_save_preset(None);
-            }
-        }),
-    );
-    simple("edit-preset", Box::new(Ui::prompt_edit_preset));
-    simple("delete-preset", Box::new(Ui::prompt_delete_preset));
-    simple(
-        "search",
-        Box::new(|ui| {
-            ui.split.set_show_sidebar(true);
-            ui.preset_search.grab_focus();
-        }),
-    );
+    simple("undo", Box::new(Ui::undo));
+    presets::install_actions(ui);
+    simple("search", Box::new(|ui| ui.search_presets()));
     simple("about", Box::new(|ui| dialogs::about(&ui.window)));
     simple("shortcuts", Box::new(|ui| dialogs::shortcuts(&ui.window)));
-    let switch = gio::SimpleAction::new("switch-channel", Some(glib::VariantTy::STRING));
-    let switch_ui = Rc::clone(ui);
-    switch.connect_activate(move |_, parameter| {
+    simple("play-stored", Box::new(|ui| ui.play(Ui::play_stored)));
+    simple("play-temp", Box::new(|ui| ui.play(Ui::play_temp)));
+    let play_preset = gio::SimpleAction::new("play-preset", Some(glib::VariantTy::STRING));
+    let play_ui = Rc::clone(ui);
+    play_preset.connect_activate(move |_, parameter| {
+        if let Some(key) = parameter.and_then(glib::Variant::get::<String>) {
+            play_ui.play(|ui| ui.play_preset(&key));
+        }
+    });
+    ui.window.add_action(&play_preset);
+    let enter = gio::SimpleAction::new("enter-channel", Some(glib::VariantTy::STRING));
+    let enter_ui = Rc::clone(ui);
+    enter.connect_activate(move |_, parameter| {
         let channel = parameter
             .and_then(glib::Variant::get::<String>)
             .and_then(|text| text.parse::<Channel>().ok());
         if let Some(channel) = channel {
-            switch_ui.request_switch(channel);
+            enter_ui.enter_channel(channel);
         }
     });
-    ui.window.add_action(&switch);
-    let undo_chain = gio::SimpleAction::new("undo-chain", Some(glib::VariantTy::BYTE));
-    let undo_ui = Rc::clone(ui);
-    undo_chain.connect_activate(move |_, parameter| {
-        if let Some(pattern) = parameter.and_then(glib::Variant::get::<u8>)
-            && undo_ui.chain_editable()
-        {
-            undo_ui.write_chain(pattern, true);
-        }
-    });
-    ui.window.add_action(&undo_chain);
+    ui.window.add_action(&enter);
     let tap_tempo = gio::SimpleAction::new("tap-tempo", Some(glib::VariantTy::STRING));
     let tap_ui = Rc::clone(ui);
     tap_tempo.connect_activate(move |_, parameter| {
@@ -232,8 +208,8 @@ fn install_actions(app: &adw::Application, ui: &Rc<Ui>) {
 
 fn install_shortcuts(app: &adw::Application) {
     app.set_accels_for_action("win.reload", &["<Control>r"]);
-    app.set_accels_for_action("win.save-preset", &["<Control>s"]);
-    app.set_accels_for_action("win.save-to-channel", &["<Control><Shift>s"]);
+    app.set_accels_for_action("win.save-to-channel", &["<Control>s"]);
+    app.set_accels_for_action("win.save-preset", &["<Control><Shift>s"]);
     app.set_accels_for_action("win.search", &["<Control>f"]);
     app.set_accels_for_action("win.tuner", &["<Control>t"]);
     app.set_accels_for_action("app.quit", &["<Control>q"]);
@@ -278,13 +254,12 @@ impl Ui {
         backups_dir: PathBuf,
         cancel: Arc<AtomicBool>,
     ) -> Rc<Self> {
-        let (header, title, status_label, light, content_toggle) = build_header();
-        let (channel_section, channel_buttons, save_button) = build_channels();
-        let library = build_sidebar();
+        let sounds_toggle = layout::build_sounds_toggle();
+        let (header, title, status_label, light) = build_header(&sounds_toggle.revealer);
         let chain_picker = chain_picker();
         let (chain, chain_box, output, extras_box) = build_blocks_row(&chain_picker);
         let detail = build_detail();
-        let editor = build_editor(&channel_section, &chain, &detail.clamp, &output);
+        let editor = build_editor(&chain, &detail.clamp, &output);
 
         let (status_page, retry_button) = build_status_page();
         let stack = gtk::Stack::builder()
@@ -294,9 +269,13 @@ impl Ui {
         stack.add_named(&editor, Some("editor"));
 
         let banner = build_shared_banner();
-        let split = build_split(&library.root, &header, &banner, &stack, &content_toggle);
+        let stage = layout::build_stage(&header, &banner, &stack);
+        let channels = ChannelColumn::new();
+        let sounds = SoundColumn::new();
+        let sound_split = layout::beside_sounds(&sounds, &stage, &sounds_toggle);
+        let channel_split = layout::beside_channels(channels.root(), &sound_split, &sounds_toggle);
         let toasts = adw::ToastOverlay::new();
-        toasts.set_child(Some(&split));
+        toasts.set_child(Some(&channel_split));
         let settings = layout::settings();
         let layout = Layout::load(settings.as_ref());
         let window = adw::ApplicationWindow::builder()
@@ -309,6 +288,7 @@ impl Ui {
             .height_request(WINDOW_MIN_HEIGHT)
             .content(&toasts)
             .build();
+        window.add_breakpoint(layout::narrow_window(&sound_split));
         if ampghost_engine::DEV_BUILD {
             window.add_css_class("devel");
         }
@@ -322,18 +302,17 @@ impl Ui {
             status_label,
             light,
             shared_banner: banner,
-            channel_buttons,
-            save_button,
+            channels,
+            channel_split,
+            sounds,
+            sound_split,
+            sounds_open: Cell::new(layout.sounds_open),
             backups_dir,
             cancel,
             save_cancelled: Cell::new(false),
-            save_dialog: RefCell::new(None),
             progress: RefCell::new(None),
             store_result: RefCell::new(None),
             stack,
-            split: split.clone(),
-            content_toggle,
-            sidebar_restore: Cell::new(layout.library_open),
             tuner_sharps: Rc::new(Cell::new(layout.tuner_sharps)),
             status_page,
             retry_button,
@@ -345,12 +324,6 @@ impl Ui {
             detail_title: detail.title,
             detail_subtitle: detail.subtitle,
             detail_clamp: detail.clamp.clone(),
-            preset_list: library.list,
-            preset_search: library.search,
-            preset_empty: library.empty,
-            preset_filter: library.filter,
-            preset_menu: library.menu,
-            sidebar: library.root,
             settings,
             engine: RefCell::new(Some(engine)),
             model: RefCell::new(Model {
@@ -367,11 +340,13 @@ impl Ui {
             cards: RefCell::new(Vec::new()),
             chain_keys: RefCell::new(Vec::new()),
             latest_toast: RefCell::new(None),
+            offer: RefCell::new(None),
+            returning: Cell::new(false),
             params: RefCell::new(None),
-            search_text: Rc::new(RefCell::new(String::new())),
         });
-        ui.connect_sidebar();
+        ui.connect_columns();
         ui.connect_chain_picker();
+        ui.connect_offer();
         let close_ui = Rc::clone(&ui);
         ui.window
             .connect_close_request(move |_| close_ui.on_close_request());
@@ -380,9 +355,11 @@ impl Ui {
 
     fn on_close_request(&self) -> glib::Propagation {
         self.remember_layout();
+        self.close_offer();
         if !self.pending.borrow().is_empty() || self.is_busy() {
             self.closing.set(true);
-            self.flush_writes_now();
+            self.cancel_write_timers();
+            self.flush_writes();
             self.show_status_now(&tr("Finishing before closing…"));
             return glib::Propagation::Stop;
         }
@@ -436,11 +413,13 @@ impl Ui {
         self.jobs.borrow().iter().any(Job::shows_status)
     }
 
-    fn is_switching(&self) -> bool {
-        self.jobs
-            .borrow()
-            .iter()
-            .any(|job| matches!(job, Job::Switch(_)))
+    fn is_blocked(&self) -> bool {
+        self.progress.borrow().is_some()
+            || self
+                .jobs
+                .borrow()
+                .iter()
+                .any(|job| job.shows_status() && *job != Job::WriteParams)
     }
 
     fn can_write(&self) -> bool {
@@ -467,6 +446,12 @@ impl Ui {
         }
     }
 
+    fn announce(&self, text: &str) {
+        self.window
+            .upcast_ref::<gtk::Widget>()
+            .announce(text, gtk::AccessibleAnnouncementPriority::Medium);
+    }
+
     fn toast(&self, text: &str) {
         let toast = adw::Toast::builder().title(text).use_markup(false).build();
         self.toasts.add_toast(toast);
@@ -485,6 +470,7 @@ impl Ui {
         let Envelope { request, event } = envelope;
         let job = self.finished_job(request, &event);
         let ended = job.is_some();
+        let switched = matches!(job, Some(Job::Switch(_)));
         match event {
             Event::Progress(stage) => self.show_stage(stage),
             Event::Unsolicited(packet) => self.apply_unsolicited(&packet),
@@ -493,55 +479,27 @@ impl Ui {
             Event::Detected(report) => self.on_detected(report),
             Event::Reconnected(report) => self.on_reconnected(report),
             Event::Disconnected { port } => self.on_disconnected(&port),
-            Event::TempRead(image) => {
-                self.set_image(image);
-                self.reconcile_held();
-            }
+            Event::TempRead(image) => self.on_temp_read(image),
+            Event::StoredRead { channel, image } => self.on_stored_read(channel, image),
             Event::WriteVerified(outcome) => self.on_verified(job.as_ref(), outcome),
             Event::ChainWritten(outcome) => self.on_chain_written(job.as_ref(), outcome),
             Event::ChannelSwitched(outcome) => self.on_channel_switched(outcome),
             Event::BackupSaved { key, image } => {
                 self.set_image(image);
-                if let Some(Job::Backup(follow_up @ FollowUp::SendTone { .. })) = &job {
-                    let trial = std::mem::take(&mut self.model.borrow_mut().trial);
-                    if trial == Trial::Abandoned {
-                        tracing::info!(%key, "import cancelled before the tone was sent");
-                    } else {
-                        self.model.borrow_mut().trial = match trial {
-                            Trial::BackingUp => Trial::Tried(key.clone()),
-                            other => other,
-                        };
-                        self.run_follow_up(follow_up.clone());
-                    }
-                } else if let Some(Job::Backup(follow_up)) = job {
-                    self.run_follow_up(follow_up);
-                } else {
-                    tracing::info!(%key, "temp backed up");
-                }
+                self.on_backed_up(job, key);
             }
-            Event::Restored { key, outcome } => self.on_restored(job.as_ref(), &key, outcome),
-            Event::TempCleared { key, image } => self.on_cleared(&key, image),
-            Event::PresetsSaved { names } => self.on_batch_saved(job.as_ref(), names.len()),
-            Event::PresetSaved { name, .. } => self.on_saved(job.as_ref(), &name),
-            Event::PresetEdited { replaced, .. } => self.on_preset_edited(replaced),
-            Event::PresetDeleted { key } => self.on_preset_deleted(&key),
+            Event::Restored { key, outcome } => self.on_restored(&key, outcome),
+            Event::TempCleared { key, image } => self.on_cleared(key, image),
+            Event::PresetsSaved { keys } => self.on_batch_saved(job.as_ref(), &keys),
+            Event::PresetSaved { key, name } => self.on_preset_saved(job.as_ref(), &key, &name),
+            Event::PresetEdited { .. } => self.on_preset_edited(),
+            Event::PresetDeleted { key } => tracing::info!(%key, "preset deleted"),
             Event::PresetApplied { key, name, outcome } => {
-                self.set_clean_image(outcome.image);
-                self.model.borrow_mut().applied_preset = Some(key);
-                let text = if outcome.attempts > 1 {
-                    trf(
-                        "Applied “{name}” (verified after a retry)",
-                        &[("name", &name)],
-                    )
-                } else {
-                    trf("Applied “{name}”", &[("name", &name)])
-                };
-                self.toast(&text);
+                self.report_retry(outcome.attempts);
+                self.start_from_preset(key, outcome.image);
+                self.announce(&trf("Applied “{name}”", &[("name", &name)]));
             }
-            Event::Presets(entries) => {
-                self.model.borrow_mut().presets = entries;
-                self.rebuild_presets();
-            }
+            Event::Presets(entries) => self.on_presets_listed(entries),
             Event::PresetsMigrated { migrated, failed } => tracing::info!(
                 migrated = migrated.len(),
                 failed = failed.len(),
@@ -566,79 +524,43 @@ impl Ui {
             | Event::ChannelRestored(_)) => self.on_store_event(job.as_ref(), event),
             Event::TempoTapped | Event::ShutDown => {}
         }
+        if switched && self.returning.take() {
+            self.play_temp();
+        }
         if ended {
             self.after_job();
         }
     }
 
-    fn on_channel_switched(&self, outcome: SwitchOutcome) {
-        self.model.borrow_mut().channel = Some(outcome.channel);
-        self.set_clean_image(outcome.temp);
-        let text = if outcome.reloaded {
-            trf(
-                "Reloaded {channel} from the amp",
-                &[("channel", outcome.channel.label())],
-            )
+    fn on_channel_switched(self: &Rc<Self>, outcome: SwitchOutcome) {
+        self.on_channel_loaded(outcome.channel, outcome.temp);
+        self.dismiss_latest_toast();
+        let channel = ("channel", outcome.channel.label());
+        if outcome.reloaded {
+            self.announce(&trf("Reloaded {channel} from the amp", &[channel]));
         } else if outcome.attempts > 1 {
-            trf(
+            let text = trf(
                 "Switched to {channel} after {attempts} attempts",
-                &[
-                    ("channel", outcome.channel.label()),
-                    ("attempts", &outcome.attempts.to_string()),
-                ],
-            )
-        } else {
-            self.dismiss_latest_toast();
-            self.window.upcast_ref::<gtk::Widget>().announce(
-                &trf(
-                    "Switched to {channel}",
-                    &[("channel", outcome.channel.label())],
-                ),
-                gtk::AccessibleAnnouncementPriority::Medium,
+                &[channel, ("attempts", &outcome.attempts.to_string())],
             );
-            return;
-        };
-        self.replace_toast(adw::Toast::builder().title(&text).use_markup(false).build());
+            self.replace_toast(adw::Toast::builder().title(&text).use_markup(false).build());
+        } else {
+            self.announce(&trf("Switched to {channel}", &[channel]));
+        }
     }
 
     fn on_verified(&self, job: Option<&Job>, outcome: WriteOutcome) {
-        if let Some(Job::SendTone(name)) = job {
-            self.set_clean_image(outcome.image);
-            self.toast(&trf("Sent “{name}” to temp", &[("name", name)]));
-        } else {
-            self.on_write_verified(job, outcome);
+        match job {
+            Some(Job::SendTone(name)) => {
+                self.set_image(outcome.image);
+                self.announce(&trf("Sent “{name}” to temp", &[("name", name)]));
+            }
+            Some(Job::PlayTemp) => {
+                self.report_retry(outcome.attempts);
+                self.on_temp_played(outcome.image);
+            }
+            _ => self.on_write_verified(outcome),
         }
-    }
-
-    fn on_saved(&self, job: Option<&Job>, name: &str) {
-        if matches!(job, Some(Job::SaveTone(_))) {
-            self.toast(&trf("Saved preset “{name}”", &[("name", name)]));
-            self.send(Command::ListPresets, Job::ListPresets);
-        } else {
-            self.on_preset_saved(name);
-        }
-    }
-
-    fn on_batch_saved(&self, job: Option<&Job>, saved: usize) {
-        let (skipped, failed) = match job {
-            Some(Job::SaveTones { skipped, failed }) => (*skipped, *failed),
-            _ => (0, 0),
-        };
-        let mut parts = vec![trf(
-            "Presets saved: {count}",
-            &[("count", &saved.to_string())],
-        )];
-        if skipped > 0 {
-            parts.push(trf("Skipped: {count}", &[("count", &skipped.to_string())]));
-        }
-        if failed > 0 {
-            parts.push(trf(
-                "Could not be imported: {count}",
-                &[("count", &failed.to_string())],
-            ));
-        }
-        self.toast(&parts.join(". "));
-        self.send(Command::ListPresets, Job::ListPresets);
     }
 
     fn on_liveset(self: &Rc<Self>, job: Option<&Job>, text: String, patches: usize) {
@@ -656,6 +578,8 @@ impl Ui {
             Some(job) if job.shows_status() => self.begin_status(&job),
             _ => self.end_status(),
         }
+        self.model.borrow_mut().before_dump = None;
+        self.start_requested_save();
         if !self.is_busy() {
             self.flush_writes();
         }
@@ -668,41 +592,30 @@ impl Ui {
     fn on_detected(self: &Rc<Self>, report: DetectReport) {
         let supported = report.device.is_supported();
         tracing::info!(model = %report.device.model_name(), identity = %report.device.identity.hex(), "detected");
+        self.forget_sound();
         {
             let mut model = self.model.borrow_mut();
             model.device = Some(report.device);
-            model.applied_preset = None;
             model.channel = report.current_channel;
-            model.image = None;
-            model.baseline = None;
             model.failed_detect = false;
         }
-        self.drop_pending_writes("amp detected");
         if supported {
-            self.send(Command::ReadTemp, Job::ReadTemp);
+            self.read_sounds();
             self.check_interrupted_save();
-        }
-    }
-
-    fn on_import_failed(&self, job: &Job, error: &EngineError) {
-        if *job == Job::RestoreTone {
-            self.toast(&trf(
-                "Could not put back the previous sound: {error}",
-                &[("error", &report::chain(error))],
-            ));
-            self.send(Command::ReadTemp, Job::ReadTemp);
-        } else {
-            self.toast(&trf(
-                "Saving stopped at an error, the presets before it were saved: {error}",
-                &[("error", &report::chain(error))],
-            ));
-            self.send(Command::ListPresets, Job::ListPresets);
+            self.read_other_names();
         }
     }
 
     fn on_failed(self: &Rc<Self>, job: Option<Job>, error: &EngineError) {
+        if error.is_channel_left() {
+            self.on_channel_left(job.as_ref(), error);
+            return;
+        }
         if self.on_store_failed(job.as_ref(), error) {
             return;
+        }
+        if job == Some(Job::RestoreSound) {
+            self.model.borrow_mut().source = Source::Unknown;
         }
         if error.is_disconnect() {
             tracing::info!(
@@ -710,6 +623,7 @@ impl Ui {
                 error = error as &(dyn std::error::Error + 'static),
                 "cancelled, the Katana is gone"
             );
+            self.park_sound();
             return;
         }
         tracing::warn!(
@@ -719,42 +633,21 @@ impl Ui {
         );
         match (job, error) {
             (_, EngineError::NotFound { .. }) | (Some(Job::Detect), _) => {
+                self.forget_sound();
                 let mut model = self.model.borrow_mut();
                 model.device = None;
                 model.other_senders.clear();
-                model.image = None;
-                model.baseline = None;
                 model.failed_detect = true;
             }
-            (Some(Job::Switch(channel)), _) => {
-                let toast = adw::Toast::builder()
-                    .title(trf(
-                        "Channel {channel} could not be selected",
-                        &[("channel", channel.label())],
-                    ))
-                    .button_label(tr("Try Again"))
-                    .action_name("win.switch-channel")
-                    .action_target(&channel.label().to_variant())
-                    .timeout(10)
-                    .build();
-                self.toasts.add_toast(toast);
-                self.send(Command::Detect, Job::Detect);
-            }
+            (Some(Job::Switch(channel)), _) => self.on_switch_failed(channel),
             (Some(Job::Backup(_)), _) => {
-                self.model.borrow_mut().trial.backup_failed();
+                self.model.borrow_mut().trial = Trial::Idle;
                 self.toast(&trf(
                     "Could not back up the current sound, nothing was changed: {error}",
                     &[("error", &report::chain(error))],
                 ));
             }
-            (Some(Job::WriteParams), _) => {
-                self.drop_pending_writes("write failed");
-                self.toast(&trf(
-                    "Could not write the change: {error}",
-                    &[("error", &report::chain(error))],
-                ));
-                self.send(Command::ReadTemp, Job::ReadTemp);
-            }
+            (Some(Job::WriteParams), _) => self.on_write_failed(error),
             (Some(Job::WriteChain { .. }), _) => {
                 self.toast(&trf(
                     "Could not change the signal chain: {error}",
@@ -762,12 +655,30 @@ impl Ui {
                 ));
                 self.send(Command::ReadTemp, Job::ReadTemp);
             }
-            (Some(Job::EditPreset(_)), _) => {
-                self.toast(&trf(
+            (Some(Job::ApplyPreset(name)), _) => self.on_play_failed(
+                &trf(
+                    "Could not play “{name}”: {error}",
+                    &[("name", &name), ("error", &report::chain(error))],
+                ),
+                error,
+            ),
+            (Some(Job::PlayTemp), _) => self.on_play_failed(
+                &trf(
+                    "Could not play the unsaved change: {error}",
+                    &[("error", &report::chain(error))],
+                ),
+                error,
+            ),
+            (Some(Job::ReadStored(channel)), _) => self.on_stored_unreadable(channel, error),
+            (Some(Job::DeletePreset { name, .. }), _) => self.on_library_failed(&trf(
+                "Could not delete “{name}”: {error}",
+                &[("name", &name), ("error", &report::chain(error))],
+            )),
+            (Some(Job::EditPreset(_) | Job::SavePreset { .. }), _) => {
+                self.on_library_failed(&trf(
                     "Could not save the preset: {error}",
                     &[("error", &report::chain(error))],
                 ));
-                self.send(Command::ListPresets, Job::ListPresets);
             }
             (Some(Job::BackupAmp(_)), _) => dialogs::show_error(
                 &self.window,
@@ -784,14 +695,8 @@ impl Ui {
                 ));
                 self.send(Command::ReadTemp, Job::ReadTemp);
             }
-            (Some(job @ (Job::RestoreTone | Job::SaveTones { .. })), _) => {
-                self.on_import_failed(&job, error);
-            }
-            (Some(Job::SavePreset), _) => {
-                self.model.borrow_mut().pending_switch = None;
-                self.toast(&report::chain(error));
-            }
-            (Some(job @ (Job::ClearSound | Job::UndoClear)), _) => {
+            (Some(Job::SaveTones { replaced, .. }), _) => self.on_batch_failed(&replaced, error),
+            (Some(job @ (Job::ClearSound | Job::RestoreSound)), _) => {
                 self.on_clear_failed(&job, error);
             }
             (Some(Job::TapTempo), _) => self.on_tap_failed(error),
@@ -799,13 +704,45 @@ impl Ui {
         }
     }
 
-    fn on_write_verified(&self, job: Option<&Job>, outcome: WriteOutcome) {
-        if job == Some(&Job::PutBack) {
-            self.model.borrow_mut().lost_edits = None;
-        }
-        if outcome.attempts > 1 {
+    fn on_write_failed(&self, error: &EngineError) {
+        self.keep_unsent_edits();
+        self.drop_pending_writes("write failed");
+        self.toast(&trf(
+            "Could not write the change: {error}",
+            &[("error", &report::chain(error))],
+        ));
+        self.send(Command::ReadTemp, Job::ReadTemp);
+    }
+
+    fn on_switch_failed(&self, channel: Channel) {
+        let label = ("channel", channel.label());
+        let text = if self.model.borrow().channel == Some(channel) {
+            trf(
+                "The sound stored in {channel} could not be loaded",
+                &[label],
+            )
+        } else {
+            trf("Channel {channel} could not be selected", &[label])
+        };
+        let toast = adw::Toast::builder()
+            .title(text)
+            .button_label(tr("Try Again"))
+            .action_name("win.enter-channel")
+            .action_target(&channel.label().to_variant())
+            .timeout(10)
+            .build();
+        self.toasts.add_toast(toast);
+        self.send(Command::Detect, Job::Detect);
+    }
+
+    fn report_retry(&self, attempts: u8) {
+        if attempts > 1 {
             self.toast(&tr("Write verified after a retry"));
         }
+    }
+
+    fn on_write_verified(&self, outcome: WriteOutcome) {
+        self.report_retry(outcome.attempts);
         tracing::info!(
             attempts = outcome.attempts,
             packets = outcome.packets,
@@ -815,7 +752,7 @@ impl Ui {
     }
 
     fn on_reconnected(self: &Rc<Self>, report: DetectReport) {
-        self.toast(&trf(
+        self.announce(&trf(
             "{model} connected",
             &[("model", &report.device.model_name())],
         ));
@@ -824,109 +761,31 @@ impl Ui {
     }
 
     fn on_disconnected(self: &Rc<Self>, port: &str) {
-        tracing::info!(%port, "Katana disconnected, keeping unsaved edits");
-        self.cancel_write_timers();
-        let mut writes = std::mem::take(&mut *self.in_flight.borrow_mut());
-        writes.extend(std::mem::take(&mut *self.pending.borrow_mut()));
+        tracing::info!(%port, "Katana disconnected");
+        self.forget_sound();
         {
             let mut model = self.model.borrow_mut();
-            let profile = model.device.as_ref().and_then(|device| device.profile);
-            if let Some(image) = model.image.take() {
-                let writes = writes
-                    .into_iter()
-                    .map(|(id, value)| ParamWrite {
-                        id: id.to_owned(),
-                        value,
-                    })
-                    .collect::<Vec<_>>();
-                let links = profile.map_or(&[][..], |profile| profile.verify_rules.linked_types);
-                let image = match apply_param_writes(self.table, &image, &writes, links) {
-                    Ok(edited) => edited,
-                    Err(error) => {
-                        tracing::error!(%error, ?writes, "unsent edits could not be kept");
-                        image
-                    }
-                };
-                let baseline = model.baseline.take();
-                if model.held.is_none() {
-                    model.held = Some(Held { image, baseline });
-                }
-            }
             model.device = None;
             model.other_senders.clear();
-            model.applied_preset = None;
             model.channel = None;
-            model.image = None;
-            model.baseline = None;
-            model.pending_switch = None;
             model.failed_detect = true;
         }
-        self.toast(&tr("Katana disconnected"));
+        self.hide_offer();
+        self.announce(&tr("Katana disconnected"));
         self.end_status();
         self.refresh_all();
     }
 
-    fn reconcile_held(self: &Rc<Self>) {
-        let Some(held) = self.model.borrow_mut().held.take() else {
-            return;
-        };
-        let profile = self.profile();
-        let mut model = self.model.borrow_mut();
-        let Some(current) = model.image.as_ref() else {
-            model.held = Some(held);
-            return;
-        };
-        let edited = held
-            .baseline
-            .as_ref()
-            .is_some_and(|baseline| editable_differs(profile, &held.image, baseline));
-        if !editable_differs(profile, &held.image, current) {
-            tracing::info!(edited, "amp kept the temp across the reconnect");
-            if let Some(baseline) = held.baseline {
-                model.baseline = Some(baseline);
-            }
-            return;
-        }
-        if !edited {
-            tracing::info!("amp temp changed while disconnected, nothing unsaved was lost");
-            return;
-        }
-        tracing::info!("amp lost the unsaved edits, offering to put them back");
-        model.lost_edits = Some(held.image);
-        drop(model);
-        let toast = adw::Toast::builder()
-            .title(tr("The amp no longer has your unsaved edits"))
-            .button_label(tr("Put Back"))
-            .action_name("win.put-back-edits")
-            .timeout(0)
-            .build();
-        self.toasts.add_toast(toast);
-    }
-
-    fn put_back_edits(&self) {
-        if !self.can_write() || self.is_busy() {
-            return;
-        }
-        let image = self.model.borrow().lost_edits.clone();
-        if let Some(image) = image {
-            self.backup_then(FollowUp::PutBack(image));
-        }
-    }
-
     fn set_image(&self, image: PatchImage) {
-        let mut model = self.model.borrow_mut();
-        if model.baseline.is_none() {
-            model.baseline = Some(image.clone());
-        }
-        model.image = Some(image);
+        self.model.borrow_mut().image = Some(image);
+    }
+
+    fn channel(&self) -> Option<Channel> {
+        self.model.borrow().channel
     }
 
     fn profile(&self) -> Option<&'static DeviceProfile> {
-        self.model
-            .borrow()
-            .device
-            .as_ref()
-            .and_then(|device| device.profile)
+        self.model.borrow().profile()
     }
 
     fn adopt_image(&self, image: PatchImage) {
@@ -940,69 +799,41 @@ impl Ui {
         self.set_image(image);
     }
 
-    fn set_clean_image(&self, image: PatchImage) {
-        let mut model = self.model.borrow_mut();
-        model.applied_preset = None;
-        model.baseline = Some(image.clone());
-        model.image = Some(image);
-    }
-
-    fn is_dirty(&self) -> bool {
-        if !self.pending.borrow().is_empty() {
-            return true;
-        }
-        let model = self.model.borrow();
-        let profile = model.device.as_ref().and_then(|device| device.profile);
-        match (&model.image, &model.baseline) {
-            (Some(image), Some(baseline)) => editable_differs(profile, image, baseline),
-            _ => false,
-        }
-    }
-
     fn follow_amp_switch(self: &Rc<Self>, switch: AmpSwitch) {
+        let settled = self.is_channel_settled(switch.channel);
         tracing::info!(
             channel = %switch.channel,
             from_dump = switch.from_dump,
-            "following channel change made on the amp"
+            changed = !settled,
+            "taking the sound the amp sent by itself"
         );
-        self.drop_pending_writes("channel changed on the amp");
-        {
-            let mut model = self.model.borrow_mut();
-            model.applied_preset = None;
-            model.channel = Some(switch.channel);
-            model.baseline = Some(switch.temp.clone());
-            model.image = Some(switch.temp);
+        if settled {
+            self.on_selected_channel_dumped(switch.temp);
+        } else if switch.from_dump {
+            self.on_channel_loaded(switch.channel, switch.temp);
+        } else {
+            self.on_temp_read(switch.temp);
         }
         self.refresh_all();
     }
 
     fn apply_unsolicited(self: &Rc<Self>, packet: &Dt1) {
-        let profile = self
-            .model
-            .borrow()
-            .device
-            .as_ref()
-            .and_then(|device| device.profile);
-        let Some(profile) = profile else {
+        let Some(profile) = self.profile() else {
             return;
         };
         if packet.address() == profile.current_channel {
-            if self.close_save_dialog("channel changed on the amp") {
-                self.toast(&tr(
-                    "The channel changed on the Katana, nothing was written",
-                ));
-            }
-            match parse_current_channel(packet.data()) {
+            let channel = match parse_current_channel(packet.data()) {
                 Ok(channel) => {
-                    tracing::info!(%channel, "amp reports channel change");
-                    self.model.borrow_mut().channel = Some(channel);
+                    tracing::info!(%channel, "amp reports its channel");
+                    Some(channel)
                 }
                 Err(error) => {
                     tracing::warn!(%error, data = ?packet.data(), "amp reports a channel that is not understood");
-                    self.model.borrow_mut().channel = None;
+                    None
                 }
-            }
-            self.refresh_header();
+            };
+            self.on_channel_announced(channel);
+            self.refresh_playing();
             return;
         }
         let Some(start) = packet.address().distance_from(profile.format.temp_patch) else {
@@ -1024,42 +855,25 @@ impl Ui {
     }
 
     fn refresh_all(self: &Rc<Self>) {
+        self.settle();
         self.refresh_stack();
-        self.refresh_header();
+        self.refresh_playing();
         self.refresh_shared_banner();
         self.refresh_chain();
         self.refresh_params();
-        self.refresh_library_selection();
         self.refresh_sensitivity();
+        self.close_offer_of_left_channel();
+        self.withdraw_offer();
+        self.show_offer();
     }
 
     fn refresh_sensitivity(&self) {
         let writable = self.can_write();
         let busy = self.is_busy();
-        let profile = self
-            .model
-            .borrow()
-            .device
-            .as_ref()
-            .and_then(|device| device.profile);
-        for (channel, button) in &self.channel_buttons {
-            let available = profile.is_some_and(|profile| profile.has_channel(*channel));
-            button.set_sensitive(writable && available && !busy);
-        }
-        self.preset_list.set_sensitive(writable && !busy);
-        let chosen = self.menu_entry().is_some();
-        for (name, enabled) in [
-            ("edit-preset", writable && !busy && chosen),
-            ("delete-preset", writable && !busy && chosen),
-        ] {
-            if let Some(action) = self
-                .window
-                .lookup_action(name)
-                .and_then(|action| action.downcast::<gio::SimpleAction>().ok())
-            {
-                action.set_enabled(enabled);
-            }
-        }
+        let playable = self.can_play();
+        self.channels.set_sensitive(playable);
+        self.sounds.set_sensitive(playable);
+        self.refresh_preset_actions();
         let has_presets = !self.model.borrow().presets.is_empty();
         for (name, enabled) in [
             ("backup-amp", writable && !busy),
@@ -1067,6 +881,10 @@ impl Ui {
             ("export-presets", writable && !busy && has_presets),
             ("search", writable),
             ("tuner", writable),
+            ("enter-channel", playable),
+            ("play-stored", playable),
+            ("play-temp", playable),
+            ("play-preset", playable),
         ] {
             if let Some(action) = self
                 .window
@@ -1076,13 +894,8 @@ impl Ui {
                 action.set_enabled(enabled);
             }
         }
-        for name in [
-            "save-preset",
-            "reload",
-            "tap-tempo",
-            "clear-sound",
-            "undo-clear",
-        ] {
+        self.refresh_undo_action();
+        for name in ["reload", "tap-tempo", "clear-sound"] {
             if let Some(action) = self
                 .window
                 .lookup_action(name)
@@ -1098,8 +911,7 @@ impl Ui {
         {
             action.set_enabled(!busy);
         }
-        self.refresh_save_action(writable, busy);
-        self.sidebar.set_sensitive(true);
+        self.refresh_save_action();
         self.refresh_light();
         self.refresh_chain_picker();
     }

@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use ampghost_engine::{BASE_APP_ID, PresetEdit, PresetEntry};
 use ampghost_params::SOURCE_ATTRIBUTION;
-use ampghost_protocol::{Channel, PATCH_NAME_LEN, is_patch_name_char, validate_patch_name};
+use ampghost_protocol::{PATCH_NAME_LEN, is_patch_name_char, validate_patch_name};
 
 use crate::files::ToneFile;
 use crate::i18n::{tr, trf};
@@ -12,41 +12,6 @@ use crate::library::{first_line, shown_name};
 
 const LUCIDE_LICENSE: &str = include_str!("../data/icons/LICENSE-lucide");
 const ADWAITA_LICENSE: &str = include_str!("../data/icons/LICENSE-adwaita");
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SwitchChoice {
-    Switch,
-    SaveFirst,
-}
-
-pub fn confirm_switch(
-    parent: &impl IsA<gtk::Widget>,
-    channel: Channel,
-    on_choice: impl Fn(SwitchChoice) + 'static,
-) {
-    let label = channel.label();
-    let dialog = adw::AlertDialog::new(
-        Some(&trf("Switch to {channel}?", &[("channel", label)])),
-        Some(&trf(
-            "The amp loads the sound stored in {channel}. Unsaved changes to the current sound will be lost.",
-            &[("channel", label)],
-        )),
-    );
-    dialog.add_responses(&[
-        ("cancel", &tr("Cancel")),
-        ("save", &tr("Save as Preset First…")),
-        ("switch", &tr("Switch")),
-    ]);
-    dialog.set_response_appearance("switch", adw::ResponseAppearance::Destructive);
-    dialog.set_default_response(Some("cancel"));
-    dialog.set_close_response("cancel");
-    dialog.connect_response(None, move |_, response| match response {
-        "switch" => on_choice(SwitchChoice::Switch),
-        "save" => on_choice(SwitchChoice::SaveFirst),
-        _ => {}
-    });
-    dialog.present(Some(parent));
-}
 
 pub struct NewPreset<'a> {
     pub title: &'a str,
@@ -69,7 +34,7 @@ pub fn ask_new_preset(
         .css_classes(["caption", "dim-label"])
         .build();
     let note = note_view(draft.note.trim());
-    dialog.set_extra_child(Some(&preset_form_content(&patch, &hint, &note, None)));
+    dialog.set_extra_child(Some(&preset_form_content(&patch, &hint, &note)));
     dialog.add_responses(&[("cancel", &tr("Cancel")), ("save", &tr("Save"))]);
     dialog.set_response_appearance("save", adw::ResponseAppearance::Suggested);
     dialog.set_default_response(Some("save"));
@@ -110,11 +75,9 @@ struct EditForm {
     taken: Vec<String>,
     original_patch: String,
     original_note: String,
-    amp_ready: bool,
     patch: gtk::Entry,
     patch_hint: gtk::Label,
     note: gtk::TextView,
-    replace: adw::SwitchRow,
 }
 
 impl EditForm {
@@ -141,10 +104,9 @@ impl EditForm {
         }
         let patch = self.patch_text();
         let note = self.note_text();
-        let replace_sound = self.amp_ready && self.replace.is_active();
         let patch_changed = patch != self.original_patch;
         let note_changed = note != self.original_note;
-        let changed = patch_changed || note_changed || replace_sound;
+        let changed = patch_changed || note_changed;
         if patch.trim().is_empty() || validate_patch_name(&patch).is_err() || !changed {
             return None;
         }
@@ -152,7 +114,7 @@ impl EditForm {
             key: self.key.clone(),
             name: patch_changed.then_some(patch),
             note: note_changed.then_some(note),
-            replace_sound,
+            replace_sound: false,
         })
     }
 }
@@ -171,12 +133,7 @@ fn note_view(current: &str) -> gtk::TextView {
     view
 }
 
-fn preset_form_content(
-    patch: &gtk::Entry,
-    hint: &gtk::Label,
-    note: &gtk::TextView,
-    replace: Option<&adw::SwitchRow>,
-) -> gtk::Box {
+fn preset_form_content(patch: &gtk::Entry, hint: &gtk::Label, note: &gtk::TextView) -> gtk::Box {
     let content = gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
         .spacing(6)
@@ -209,15 +166,6 @@ fn preset_form_content(
             .css_classes(["caption", "dim-label"])
             .build(),
     );
-    if let Some(replace) = replace {
-        let options = gtk::ListBox::builder()
-            .selection_mode(gtk::SelectionMode::None)
-            .margin_top(12)
-            .css_classes(["boxed-list"])
-            .build();
-        options.append(replace);
-        content.append(&options);
-    }
     content
 }
 
@@ -230,7 +178,6 @@ pub fn edit_preset(
     preset: &PresetEntry,
     note: &str,
     taken: Vec<String>,
-    amp_ready: bool,
     on_save: impl Fn(PresetEdit) + 'static,
 ) {
     let dialog = adw::AlertDialog::new(
@@ -240,19 +187,11 @@ pub fn edit_preset(
         )),
     );
     dialog.set_prefer_wide_layout(true);
-    let replace = adw::SwitchRow::builder()
-        .title(tr("Replace sound with the current amp sound"))
-        .sensitive(amp_ready)
-        .build();
-    if !amp_ready {
-        replace.set_subtitle(&tr("Connect the Katana to use its current sound."));
-    }
     let form = Rc::new(EditForm {
         key: preset.key.clone(),
         taken,
         original_patch: preset.name.trim_end().to_owned(),
         original_note: note.trim().to_owned(),
-        amp_ready,
         patch: patch_name_entry(preset.name.trim_end(), true),
         patch_hint: gtk::Label::builder()
             .xalign(0.0)
@@ -260,13 +199,11 @@ pub fn edit_preset(
             .css_classes(["caption", "dim-label"])
             .build(),
         note: note_view(note.trim()),
-        replace,
     });
     dialog.set_extra_child(Some(&preset_form_content(
         &form.patch,
         &form.patch_hint,
         &form.note,
-        Some(&form.replace),
     )));
     dialog.add_responses(&[("cancel", &tr("Cancel")), ("save", &tr("Save"))]);
     dialog.set_response_appearance("save", adw::ResponseAppearance::Suggested);
@@ -295,8 +232,6 @@ pub fn edit_preset(
     form.patch.connect_changed(move |_| patch_sync());
     let note_sync = Rc::clone(&sync);
     form.note.buffer().connect_changed(move |_| note_sync());
-    let switch_sync = Rc::clone(&sync);
-    form.replace.connect_active_notify(move |_| switch_sync());
     let response_form = Rc::clone(&form);
     dialog.connect_response(None, move |_, response| {
         if response == "save"
@@ -309,7 +244,7 @@ pub fn edit_preset(
     form.patch.grab_focus();
 }
 
-pub fn patch_name_entry(current: &str, activates_default: bool) -> gtk::Entry {
+fn patch_name_entry(current: &str, activates_default: bool) -> gtk::Entry {
     let entry = gtk::Entry::builder()
         .text(current)
         .max_length(i32::try_from(PATCH_NAME_LEN).unwrap_or(i32::MAX))
@@ -320,7 +255,7 @@ pub fn patch_name_entry(current: &str, activates_default: bool) -> gtk::Entry {
     entry
 }
 
-pub fn show_name_hint(entry: &gtk::Entry, hint: &gtk::Label) -> bool {
+fn show_name_hint(entry: &gtk::Entry, hint: &gtk::Label) -> bool {
     let text = entry.text();
     let name = text.trim_end();
     let mut rejected = Vec::new();
@@ -443,25 +378,6 @@ pub fn confirm_clear(parent: &impl IsA<gtk::Widget>, on_yes: impl Fn() + 'static
     dialog.set_close_response("cancel");
     dialog.connect_response(None, move |_, response| {
         if response == "clear" {
-            on_yes();
-        }
-    });
-    dialog.present(Some(parent));
-}
-
-pub fn confirm_delete(parent: &impl IsA<gtk::Widget>, name: &str, on_yes: impl Fn() + 'static) {
-    let dialog = adw::AlertDialog::new(
-        Some(&trf("Delete “{name}”?", &[("name", name)])),
-        Some(&tr(
-            "The preset file is removed from this computer. Amp channels are not changed.",
-        )),
-    );
-    dialog.add_responses(&[("cancel", &tr("Cancel")), ("delete", &tr("Delete"))]);
-    dialog.set_response_appearance("delete", adw::ResponseAppearance::Destructive);
-    dialog.set_default_response(Some("cancel"));
-    dialog.set_close_response("cancel");
-    dialog.connect_response(None, move |_, response| {
-        if response == "delete" {
             on_yes();
         }
     });
@@ -625,12 +541,7 @@ pub fn import_preset(parent: &impl IsA<gtk::Widget>, file: ToneFile, actions: Im
     pick.append(&try_button);
     let content = gtk::Box::new(gtk::Orientation::Vertical, 12);
     content.append(&pick);
-    content.append(&preset_form_content(
-        &form.patch,
-        &form.hint,
-        &form.note,
-        None,
-    ));
+    content.append(&preset_form_content(&form.patch, &form.hint, &form.note));
     content.append(&form.report);
     dialog.set_extra_child(Some(&content));
     dialog.add_responses(&[("cancel", &tr("Cancel"))]);
@@ -827,14 +738,14 @@ pub fn shortcuts(parent: &impl IsA<gtk::Widget>) {
             tr("Amp"),
             vec![
                 (tr("Reload From Amp"), "<Control>r"),
-                (tr("Save to Channel"), "<Control><Shift>s"),
+                (tr("Save to Channel"), "<Control>s"),
                 (tr("Tuner"), "<Control>t"),
             ],
         ),
         (
             tr("Presets"),
             vec![
-                (tr("Save Current Sound as Preset"), "<Control>s"),
+                (tr("Save as New Preset"), "<Control><Shift>s"),
                 (tr("Search Presets"), "<Control>f"),
             ],
         ),

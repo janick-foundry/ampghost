@@ -28,8 +28,9 @@ and reconnects whenever you unplug it and plug it back in. Check
 
 - Shape your sound live: see the whole signal chain, switch effects on and off, change their order
   and tune the amp and every effect
-- Your Katana is safe: nothing is stored to a channel until you confirm it, the sound you had is
-  backed up before another one replaces it, and every change is read back from the amp and checked
+- Your Katana is safe: a sound is stored to a channel only when you press Save, the sound you had
+  is backed up before another one replaces it, and every change is read back from the amp and
+  checked
 - Switch the amp's channels and save your sound to any of the A and B channels
 - Back up the whole amp to one file, with its system settings and all channels
 - Turn a knob on the amp and the window follows

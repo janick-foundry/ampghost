@@ -13,6 +13,7 @@ use crate::report;
 use super::Ui;
 use super::detail::{SCROLLBAR_ROOM, section_heading};
 use super::model::{hex, writable};
+use super::undo::Undo;
 
 pub(super) const TOGGLE_FADE: u32 = 250;
 
@@ -181,7 +182,7 @@ impl Ui {
             .any(|job| matches!(job, Job::WriteChain { .. }))
     }
 
-    pub(super) fn on_chain_written(&self, job: Option<&Job>, outcome: ChainOutcome) {
+    pub(super) fn on_chain_written(self: &Rc<Self>, job: Option<&Job>, outcome: ChainOutcome) {
         let undo = matches!(job, Some(Job::WriteChain { undo: true }));
         let normalised = outcome.is_normalised();
         let changed = outcome.packets > 0;
@@ -204,17 +205,19 @@ impl Ui {
         } else {
             tr("Signal chain changed")
         };
-        self.window
-            .upcast_ref::<gtk::Widget>()
-            .announce(&title, gtk::AccessibleAnnouncementPriority::Medium);
-        let mut builder = adw::Toast::builder().title(&title).use_markup(false);
-        if !undo {
-            builder = builder
-                .button_label(tr("Undo"))
-                .action_name("win.undo-chain")
-                .action_target(&previous.to_variant());
+        self.announce(&title);
+        let channel = self.model.borrow().channel;
+        match channel.filter(|_| !undo) {
+            Some(channel) => self.offer_undo(
+                &title,
+                Undo::Chain {
+                    channel,
+                    pattern: previous,
+                },
+            ),
+            None if normalised => self.toast(&title),
+            None => {}
         }
-        self.replace_toast(builder.build());
     }
 
     pub(super) fn chain_editable(&self) -> bool {
@@ -250,9 +253,12 @@ impl Ui {
             }
         }
         tracing::info!(pattern, "changing the signal chain pattern");
-        self.dismiss_latest_toast();
         self.flush_writes_now();
-        self.send(Command::WriteChain(pattern), Job::WriteChain { undo });
+        let channel = self.channel();
+        self.send(
+            Command::WriteChain { pattern, channel },
+            Job::WriteChain { undo },
+        );
         self.refresh_all();
     }
 

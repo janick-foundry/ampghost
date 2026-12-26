@@ -1,11 +1,10 @@
 use std::cell::{Cell, RefCell};
-use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::sync::atomic::Ordering;
 
 use adw::prelude::*;
 use ampghost_engine::{Command, EngineError, Event, PendingStore, Stage, StoreReport, StoredCheck};
-use ampghost_protocol::{Channel, PatchImage};
+use ampghost_protocol::{Channel, PatchImage, validate_patch_name};
 use gtk::{gio, glib};
 
 use crate::dialogs;
@@ -14,131 +13,14 @@ use crate::jobs::Job;
 use crate::report;
 
 use super::Ui;
-use super::model::editable_differs;
-
-const SAVE_TARGETS_PER_ROW: usize = 4;
+use super::model::{Playing, Source, Temp, editable_differs};
+use super::undo::Undo;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Origin {
     Save,
     Check,
     Restore,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum NameState {
-    Loading,
-    Known(String),
-    Failed,
-}
-
-struct SaveState {
-    dialog: adw::AlertDialog,
-    selected: Cell<Option<Channel>>,
-    names: RefCell<BTreeMap<Channel, NameState>>,
-    stored: gtk::Label,
-    retry: gtk::Button,
-    name_ok: Cell<bool>,
-}
-
-impl SaveState {
-    fn ready(&self) -> Option<Channel> {
-        self.selected
-            .get()
-            .filter(|channel| matches!(self.names.borrow().get(channel), Some(NameState::Known(_))))
-    }
-
-    fn sync(&self) {
-        let choice = self.selected.get();
-        let state = choice.and_then(|channel| self.names.borrow().get(&channel).cloned());
-        let (text, failed) = match (choice, state) {
-            (None, _) => (tr("Choose a channel to save to."), false),
-            (Some(_), None | Some(NameState::Loading)) => (tr("Loading…"), false),
-            (Some(_), Some(NameState::Known(name))) => {
-                let name = name.trim_end().to_owned();
-                let shown = if name.is_empty() {
-                    tr("(no name)")
-                } else {
-                    name
-                };
-                (trf("Replaces: {name}", &[("name", &shown)]), false)
-            }
-            (Some(_), Some(NameState::Failed)) => (tr("Could not read the channel name."), true),
-        };
-        self.stored.set_text(&text);
-        self.retry.set_visible(failed);
-        let label = choice.map_or_else(
-            || tr("Save"),
-            |channel| trf("Save to {channel}", &[("channel", channel.label())]),
-        );
-        self.dialog.set_response_label("save", &label);
-        self.dialog
-            .set_response_enabled("save", self.ready().is_some() && self.name_ok.get());
-    }
-}
-
-pub(super) struct SaveDialog {
-    state: Rc<SaveState>,
-}
-
-impl SaveDialog {
-    fn set_name(&self, channel: Channel, state: NameState) {
-        self.state.names.borrow_mut().insert(channel, state);
-        self.state.sync();
-    }
-}
-
-fn save_alert() -> adw::AlertDialog {
-    let dialog = adw::AlertDialog::new(
-        Some(&tr("Save to Channel")),
-        Some(&tr(
-            "Saves the current sound to the selected channel on your Katana. The previous sound is backed up first, so you can always restore it.",
-        )),
-    );
-    dialog.set_prefer_wide_layout(true);
-    dialog.add_responses(&[("cancel", &tr("Cancel")), ("save", &tr("Save"))]);
-    dialog.set_response_appearance("save", adw::ResponseAppearance::Suggested);
-    dialog.set_default_response(Some("save"));
-    dialog.set_close_response("cancel");
-    dialog
-}
-
-fn save_content(
-    entry: &gtk::Entry,
-    hint: &gtk::Label,
-    row: &gtk::Box,
-    note: Option<String>,
-    state: &SaveState,
-) -> gtk::Box {
-    let content = gtk::Box::builder()
-        .orientation(gtk::Orientation::Vertical)
-        .spacing(6)
-        .build();
-    let heading = |text: &str| {
-        gtk::Label::builder()
-            .label(text)
-            .xalign(0.0)
-            .margin_top(6)
-            .css_classes(["heading"])
-            .build()
-    };
-    content.append(&heading(&tr("Name")));
-    content.append(entry);
-    content.append(hint);
-    content.append(&heading(&tr("Channel")));
-    content.append(row);
-    if let Some(note) = note {
-        content.append(
-            &gtk::Label::builder()
-                .label(&note)
-                .xalign(0.0)
-                .css_classes(["caption", "dim-label"])
-                .build(),
-        );
-    }
-    content.append(&state.stored);
-    content.append(&state.retry);
-    content
 }
 
 #[derive(Clone)]
@@ -201,7 +83,10 @@ pub(super) struct Progress {
     steps: Vec<Step>,
     cancel: gtk::Button,
     origin: Origin,
+    channel: Channel,
     current: Cell<usize>,
+    wanted: RefCell<Option<PatchImage>>,
+    change: RefCell<Option<Temp>>,
     backup: RefCell<Option<String>>,
     pending: RefCell<Option<PendingStore>>,
 }
@@ -277,7 +162,10 @@ impl Progress {
             steps,
             cancel,
             origin,
+            channel,
             current: Cell::new(0),
+            wanted: RefCell::new(None),
+            change: RefCell::new(None),
             backup: RefCell::new(None),
             pending: RefCell::new(None),
         };
@@ -505,7 +393,7 @@ fn check_sentence(channel: Channel, check: &StoredCheck) -> String {
 }
 
 impl Ui {
-    fn store_targets(&self) -> Vec<Channel> {
+    pub(super) fn store_targets(&self) -> Vec<Channel> {
         let Some(profile) = self.profile() else {
             return Vec::new();
         };
@@ -517,268 +405,162 @@ impl Ui {
             .collect()
     }
 
-    fn can_save_to_channel(&self) -> bool {
-        self.can_write()
-            && !self.is_busy()
-            && self.model.borrow().interrupted.is_none()
-            && self.profile().is_some()
-            && !self.store_targets().is_empty()
+    pub(super) fn save_target(&self) -> Option<Channel> {
+        let playing = self.playing()?;
+        let channel = self.model.borrow().channel?;
+        (playing != Playing::Stored && self.store_targets().contains(&channel)).then_some(channel)
     }
 
-    pub(super) fn refresh_save_action(&self, writable: bool, busy: bool) {
-        let interrupted = self.model.borrow().interrupted.is_some();
-        let enabled = writable && !busy && !interrupted && self.profile().is_some();
+    fn channel_to_save(&self) -> Option<Channel> {
+        let free =
+            self.can_write() && !self.is_blocked() && self.model.borrow().interrupted.is_none();
+        self.save_target().filter(|_| free)
+    }
+
+    pub(super) fn refresh_save_action(&self) {
         if let Some(action) = self
             .window
             .lookup_action("save-to-channel")
             .and_then(|action| action.downcast::<gio::SimpleAction>().ok())
         {
-            action.set_enabled(enabled);
-        }
-        let tooltip = if !writable {
-            tr("Connect the Katana first")
-        } else if busy {
-            tr("Wait for the current operation to finish")
-        } else if interrupted {
-            tr("Resolve the interrupted save first")
-        } else {
-            tr("Save the current sound to a channel on the Katana")
-        };
-        self.save_button.set_tooltip_text(Some(&tooltip));
-        if !writable {
-            self.close_save_dialog("the Katana is gone");
+            action.set_enabled(self.channel_to_save().is_some());
         }
     }
 
-    pub(super) fn close_save_dialog(&self, reason: &str) -> bool {
-        let open = self
-            .save_dialog
-            .borrow()
-            .as_ref()
-            .map(|dialog| dialog.state.dialog.clone());
-        let Some(dialog) = open else {
-            return false;
-        };
-        tracing::info!(reason, "closing the save dialog");
-        dialog.force_close();
-        true
-    }
-
-    pub(super) fn prompt_save_to_channel(self: &Rc<Self>) {
-        if !self.can_save_to_channel() {
+    pub(super) fn save_to_channel(self: &Rc<Self>) {
+        if self.window.visible_dialog().is_some() {
             return;
         }
-        self.flush_writes_now();
-        let (current_name, current_channel) = {
-            let model = self.model.borrow();
-            (
-                model.image.as_ref().map_or_default(PatchImage::name),
-                model.channel,
-            )
+        let Some((channel, sound)) = self.channel_to_save().zip(self.image_with_unsent_edits())
+        else {
+            return;
         };
-        let targets = self.store_targets();
-        let preselected = current_channel.filter(|channel| targets.contains(channel));
-        let dialog = save_alert();
-        let state = Rc::new(SaveState {
-            dialog: dialog.clone(),
-            selected: Cell::new(None),
-            names: RefCell::new(BTreeMap::new()),
-            stored: gtk::Label::builder()
-                .xalign(0.0)
-                .wrap(true)
-                .css_classes(["dim-label"])
-                .build(),
-            retry: gtk::Button::builder()
-                .label(tr("Try Again"))
-                .halign(gtk::Align::Start)
-                .visible(false)
-                .build(),
-            name_ok: Cell::new(false),
-        });
-        let entry = dialogs::patch_name_entry(current_name.trim_end(), false);
-        let hint = gtk::Label::builder()
-            .xalign(0.0)
-            .wrap(true)
-            .css_classes(["caption", "dim-label"])
-            .build();
-        let (row, note, preselect) = self.target_row(&state, &targets, preselected);
-        let retry_ui = Rc::clone(self);
-        let retry_state = Rc::clone(&state);
-        state.retry.connect_clicked(move |_| {
-            if let Some(channel) = retry_state.selected.get() {
-                retry_ui.read_stored_name(channel, true);
-            }
-        });
-        dialog.set_extra_child(Some(&save_content(&entry, &hint, &row, note, &state)));
-        let entry_state = Rc::clone(&state);
-        let check_entry = move |entry: &gtk::Entry| {
-            entry_state
-                .name_ok
-                .set(dialogs::show_name_hint(entry, &hint));
-            entry_state.sync();
-        };
-        check_entry(&entry);
-        entry.connect_changed(check_entry);
-        self.connect_save_response(&state, &entry);
-        *self.save_dialog.borrow_mut() = Some(SaveDialog {
-            state: Rc::clone(&state),
-        });
-        if let Some(button) = preselect.as_ref() {
-            button.set_active(true);
-        }
-        state.sync();
-        dialog.present(Some(&self.window));
-        if let Some(button) = preselect {
-            button.grab_focus();
-        }
-    }
-
-    fn target_row(
-        self: &Rc<Self>,
-        state: &Rc<SaveState>,
-        targets: &[Channel],
-        preselected: Option<Channel>,
-    ) -> (gtk::Box, Option<String>, Option<gtk::ToggleButton>) {
-        let channels = self.profile().map_or(&[][..], |profile| profile.channels);
-        let grid = gtk::Box::builder()
-            .orientation(gtk::Orientation::Vertical)
-            .spacing(6)
-            .halign(gtk::Align::Center)
-            .build();
-        let [bank_a, bank_b] = [
-            channels
-                .iter()
-                .copied()
-                .filter(|channel| {
-                    matches!(
-                        channel,
-                        Channel::A1 | Channel::A2 | Channel::A3 | Channel::A4
-                    )
-                })
-                .collect::<Vec<_>>(),
-            channels
-                .iter()
-                .copied()
-                .filter(|channel| {
-                    matches!(
-                        channel,
-                        Channel::B1 | Channel::B2 | Channel::B3 | Channel::B4
-                    )
-                })
-                .collect::<Vec<_>>(),
-        ];
-        let rows = if bank_a.len() + bank_b.len() <= SAVE_TARGETS_PER_ROW {
-            vec![[bank_a, bank_b].concat()]
-        } else {
-            vec![bank_a, bank_b]
-        };
-        let mut leader: Option<gtk::ToggleButton> = None;
-        let mut preselect = None;
-        let mut note = None;
-        for channels in rows {
-            if channels.is_empty() {
-                continue;
-            }
-            let row = gtk::Box::builder()
-                .orientation(gtk::Orientation::Horizontal)
-                .homogeneous(true)
-                .css_classes(["linked", "channel-row", "save-target-row"])
-                .build();
-            for channel in channels {
-                let button = gtk::ToggleButton::builder()
-                    .label(channel.label())
-                    .css_classes(["channel-button"])
-                    .build();
-                if targets.contains(&channel) {
-                    if let Some(leader) = leader.as_ref() {
-                        button.set_group(Some(leader));
-                    } else {
-                        leader = Some(button.clone());
-                    }
-                    button.set_tooltip_text(Some(&trf(
-                        "Save to {channel}",
-                        &[("channel", channel.label())],
-                    )));
-                    let toggle_ui = Rc::clone(self);
-                    let toggle_state = Rc::clone(state);
-                    button.connect_toggled(move |button| {
-                        if button.is_active() {
-                            toggle_state.selected.set(Some(channel));
-                            toggle_ui.read_stored_name(channel, false);
-                            toggle_state.sync();
-                        }
-                    });
-                    if Some(channel) == preselected {
-                        preselect = Some(button.clone());
-                    }
-                } else {
-                    let text = trf("Cannot save to {channel}", &[("channel", channel.label())]);
-                    button.set_sensitive(false);
-                    button.set_focusable(false);
-                    button.set_tooltip_text(Some(&text));
-                    note.get_or_insert(text);
-                }
-                row.append(&button);
-            }
-            grid.append(&row);
-        }
-        (grid, note, preselect)
-    }
-
-    fn connect_save_response(self: &Rc<Self>, state: &Rc<SaveState>, entry: &gtk::Entry) {
-        let response_ui = Rc::clone(self);
-        let response_entry = entry.clone();
-        let response_state = Rc::clone(state);
-        state.dialog.connect_response(None, move |_, response| {
-            response_ui.save_dialog.borrow_mut().take();
-            if response != "save" {
-                tracing::info!("save to channel dismissed, nothing sent");
-                return;
-            }
-            let text = response_entry.text();
-            let name = text.trim_end().to_owned();
-            if let Some(channel) = response_state.ready()
-                && ampghost_protocol::validate_patch_name(&name).is_ok()
-            {
-                response_ui.start_save(channel, name);
-            }
-        });
-        let closed_ui = Rc::clone(self);
-        state.dialog.connect_closed(move |_| {
-            closed_ui.save_dialog.borrow_mut().take();
-        });
-    }
-
-    fn read_stored_name(self: &Rc<Self>, channel: Channel, again: bool) {
-        let state = self
-            .save_dialog
-            .borrow()
-            .as_ref()
-            .and_then(|dialog| dialog.state.names.borrow().get(&channel).cloned());
-        let wanted = match state {
-            None => true,
-            Some(NameState::Failed) => again,
-            Some(NameState::Loading | NameState::Known(_)) => false,
-        };
-        if !wanted {
+        let row = self.model.borrow().row_of(&sound);
+        if row == Some(Playing::Stored) {
+            tracing::info!(%channel, "the last edit brings back the stored sound, nothing to save");
             return;
         }
-        if let Some(dialog) = self.save_dialog.borrow().as_ref() {
-            dialog
-                .state
-                .names
-                .borrow_mut()
-                .insert(channel, NameState::Loading);
+        let name = self.model.borrow().name_playing(&sound);
+        if validate_patch_name(&name).is_err() {
+            self.refuse_name(channel, &name);
+            return;
         }
-        self.send(
-            Command::ReadStoredName(channel),
-            Job::ReadStoredName(channel),
+        tracing::info!(%channel, %name, "save to channel requested");
+        self.cancel.store(false, Ordering::SeqCst);
+        self.save_cancelled.set(false);
+        self.closing.set(false);
+        let shown = if name.is_empty() {
+            tr("(no name)")
+        } else {
+            name
+        };
+        let title = trf(
+            "Saving to {channel} – “{name}”",
+            &[("channel", channel.label()), ("name", &shown)],
         );
+        let progress = Progress::new(self, Origin::Save, channel, &title);
+        *progress.wanted.borrow_mut() = Some(sound);
+        *self.progress.borrow_mut() = Some(progress);
+        self.flush_writes_now();
+        self.start_requested_save();
+    }
+
+    fn refuse_name(&self, channel: Channel, name: &str) {
+        tracing::warn!(%channel, %name, "the amp cannot show this name, nothing sent");
+        let label = channel.label();
+        dialogs::show_error(
+            &self.window,
+            &trf("Could not save to {channel}", &[("channel", label)]),
+            &trf(
+                "The Katana cannot show the name “{name}”. A name has up to 16 letters without accents, digits, spaces and ASCII symbols except ~.\nThe channel was not changed. Rename the preset, or save the sound as a new preset, and try again.",
+                &[("name", name)],
+            ),
+        );
+    }
+
+    pub(super) fn requested_save(&self) -> Option<Channel> {
+        self.progress
+            .borrow()
+            .as_ref()
+            .filter(|progress| progress.wanted.borrow().is_some())
+            .map(|progress| progress.channel)
+    }
+
+    pub(super) fn start_requested_save(self: &Rc<Self>) {
+        if !self.jobs.borrow().is_empty() {
+            return;
+        }
+        let Some((channel, wanted)) = self.progress.borrow().as_ref().and_then(|progress| {
+            let wanted = progress.wanted.borrow_mut().take()?;
+            Some((progress.channel, wanted))
+        }) else {
+            return;
+        };
+        if self.save_cancelled.get() {
+            self.abandon_save(&trf(
+                "Save to {channel} cancelled, nothing was written",
+                &[("channel", channel.label())],
+            ));
+            return;
+        }
+        if self.model.borrow().channel != Some(channel) {
+            self.abandon_save(&tr(
+                "The channel changed on the Katana, nothing was written",
+            ));
+            return;
+        }
+        let shown = self.model.borrow().image.clone();
+        let Some(confirmed) = shown.filter(|_| self.can_write()) else {
+            self.abandon_save(&tr("Saving is not possible right now, nothing was written"));
+            return;
+        };
+        if !self.plays_tone(&wanted) {
+            tracing::warn!(%channel, "the sound read back is not the one the save was asked for");
+            self.on_store_job_failed(channel, None, &EngineError::SoundChanged);
+            return;
+        }
+        self.settle();
+        let (row, change) = {
+            let model = self.model.borrow();
+            let row = model.playing();
+            let baseline = model
+                .baseline
+                .clone()
+                .filter(|_| row == Some(Playing::Temp));
+            let change = baseline.map(|baseline| Temp {
+                image: confirmed.clone(),
+                baseline,
+                source: model.source.clone(),
+            });
+            (row, change)
+        };
+        if let Some(progress) = self.progress.borrow().as_ref() {
+            *progress.change.borrow_mut() = change;
+        }
+        let name = self.model.borrow().name_playing(&confirmed);
+        tracing::info!(%channel, %name, ?row, "save to channel confirmed");
+        self.send(
+            Command::BackupChannel {
+                channel,
+                stamp: Self::timestamp(),
+            },
+            Job::BackupChannel {
+                channel,
+                name,
+                confirmed,
+            },
+        );
+    }
+
+    pub(super) fn abandon_save(&self, reason: &str) {
+        tracing::info!(reason, "save to channel abandoned");
+        self.close_progress();
+        self.toast(reason);
     }
 
     pub(super) fn on_store_event(self: &Rc<Self>, job: Option<&Job>, event: Event) {
         match event {
-            Event::StoredName { channel, name } => self.on_stored_name(channel, Ok(name)),
+            Event::StoredName { channel, name } => self.remember_name(channel, name),
             Event::ChannelBackedUp { channel, key, name } => {
                 self.on_channel_backed_up(job, channel, key, &name);
             }
@@ -788,45 +570,6 @@ impl Ui {
             Event::ChannelRestored(report) => self.on_store_report(&report, Origin::Restore),
             other => tracing::debug!(event = ?other, "not a channel store event"),
         }
-    }
-
-    pub(super) fn on_stored_name(&self, channel: Channel, name: Result<String, String>) {
-        let state = match name {
-            Ok(name) => NameState::Known(name),
-            Err(error) => {
-                tracing::warn!(%channel, %error, "stored name not read");
-                NameState::Failed
-            }
-        };
-        if let Some(dialog) = self.save_dialog.borrow().as_ref() {
-            dialog.set_name(channel, state);
-        }
-    }
-
-    fn start_save(self: &Rc<Self>, channel: Channel, name: String) {
-        let shown = self.model.borrow().image.clone();
-        let Some(confirmed) = shown.filter(|_| self.can_save_to_channel()) else {
-            self.toast(&tr("Saving is not possible right now, nothing was written"));
-            return;
-        };
-        tracing::info!(%channel, %name, "save to channel confirmed");
-        self.cancel.store(false, Ordering::SeqCst);
-        self.save_cancelled.set(false);
-        let title = trf(
-            "Saving to {channel} – “{name}”",
-            &[("channel", channel.label()), ("name", &name)],
-        );
-        let progress = Progress::new(self, Origin::Save, channel, &title);
-        *self.progress.borrow_mut() = Some(progress);
-        let stamp = Self::timestamp();
-        self.send(
-            Command::BackupChannel { channel, stamp },
-            Job::BackupChannel {
-                channel,
-                name,
-                confirmed,
-            },
-        );
     }
 
     pub(super) fn on_channel_backed_up(
@@ -847,16 +590,20 @@ impl Ui {
             *progress.backup.borrow_mut() = Some(key.clone());
         }
         if self.save_cancelled.get() {
-            self.close_progress();
-            self.toast(&trf(
+            self.abandon_save(&trf(
                 "Save to {channel} cancelled, nothing was written",
                 &[("channel", channel.label())],
             ));
             return;
         }
+        if self.model.borrow().channel != Some(channel) {
+            self.abandon_save(&tr(
+                "The channel changed on the Katana, nothing was written",
+            ));
+            return;
+        }
         if !self.can_write() {
-            self.close_progress();
-            self.toast(&tr("Saving is not possible right now, nothing was written"));
+            self.abandon_save(&tr("Saving is not possible right now, nothing was written"));
             return;
         }
         if let Some(progress) = self.progress.borrow().as_ref() {
@@ -884,7 +631,9 @@ impl Ui {
     }
 
     pub(super) fn show_store_stage(&self, stage: Stage) {
-        if let Some(progress) = self.progress.borrow().as_ref() {
+        if let Some(progress) = self.progress.borrow().as_ref()
+            && progress.wanted.borrow().is_none()
+        {
             progress.stage(stage);
         }
     }
@@ -961,30 +710,56 @@ impl Ui {
         }
     }
 
-    fn adopt_store_temp(&self, report: &StoreReport, origin: Origin) {
-        let pending = &report.pending;
-        let current = self.model.borrow().channel == Some(pending.channel);
+    fn adopt_store_report(self: &Rc<Self>, report: &StoreReport, origin: Origin) {
+        let channel = report.pending.channel;
+        let intended = &report.pending.intended;
         let saved = report.check == StoredCheck::Saved;
+        let current = self.model.borrow().channel == Some(channel);
+        if saved {
+            self.remember_name(channel, intended.name());
+        }
         match origin {
-            Origin::Save | Origin::Restore => {
-                if saved && current {
-                    self.set_clean_image(pending.intended.clone());
-                } else {
-                    self.adopt_image(pending.intended.clone());
-                }
+            Origin::Save | Origin::Restore if saved && current => {
+                self.set_image(intended.clone());
+                self.start_from_stored(Some(intended.clone()));
             }
-            Origin::Check => {
-                let profile = self.profile();
-                let mut model = self.model.borrow_mut();
-                let same = model
-                    .image
-                    .as_ref()
-                    .is_some_and(|image| !editable_differs(profile, image, &pending.intended));
-                if saved && current && same {
-                    let model = &mut *model;
-                    model.baseline.clone_from(&model.image);
-                }
-            }
+            Origin::Save => self.adopt_unsaved_sound(intended),
+            Origin::Restore => self.adopt_image(intended.clone()),
+            Origin::Check if saved && current => self.adopt_checked_sound(intended),
+            Origin::Check => {}
+        }
+        if saved && current {
+            self.compare_waiting_with(intended);
+        }
+    }
+
+    fn adopt_unsaved_sound(&self, intended: &PatchImage) {
+        let playing = self.model.borrow().playing();
+        match playing {
+            Some(Playing::Preset(key)) => self.start_from_preset(key, intended.clone()),
+            _ => self.adopt_image(intended.clone()),
+        }
+    }
+
+    fn compare_waiting_with(&self, stored: &PatchImage) {
+        if let Some(waiting) = self.model.borrow_mut().waiting.as_mut()
+            && waiting.source == Source::Stored
+        {
+            waiting.baseline = stored.clone();
+        }
+    }
+
+    fn adopt_checked_sound(&self, stored: &PatchImage) {
+        let mut borrowed = self.model.borrow_mut();
+        let model = &mut *borrowed;
+        model.stored = Some(stored.clone());
+        let plays = model
+            .image
+            .as_ref()
+            .is_some_and(|image| !editable_differs(model.profile(), image, stored));
+        if plays || model.source == Source::Stored {
+            model.baseline = Some(stored.clone());
+            model.source = Source::Stored;
         }
     }
 
@@ -993,42 +768,47 @@ impl Ui {
         let channel = pending.channel;
         let label = channel.label();
         let key = pending.backup.clone();
-        {
-            let mut model = self.model.borrow_mut();
-            model.storing = None;
-            if origin == Origin::Check
-                && !matches!(report.check, StoredCheck::Unreadable(_))
-                && model.interrupted.as_ref().is_some_and(|interrupted| {
-                    interrupted.channel == channel && interrupted.backup == key
-                })
-            {
-                tracing::info!(%channel, "interrupted save resolved by reading the channel");
-                model.interrupted = None;
-            }
+        self.model.borrow_mut().storing = None;
+        let resolved = self
+            .model
+            .borrow()
+            .interrupted
+            .as_ref()
+            .filter(|interrupted| interrupted.channel == channel)
+            .is_some_and(|interrupted| match origin {
+                Origin::Check => {
+                    interrupted.backup == key && !matches!(report.check, StoredCheck::Unreadable(_))
+                }
+                Origin::Restore => report.is_verified(),
+                Origin::Save => false,
+            });
+        if resolved {
+            tracing::info!(%channel, "interrupted save resolved");
+            self.model.borrow_mut().interrupted = None;
+            self.dismiss_latest_toast();
         }
-        self.adopt_store_temp(report, origin);
+        self.adopt_store_report(report, origin);
+        if report.is_verified() && origin == Origin::Save {
+            let change = self
+                .progress
+                .borrow()
+                .as_ref()
+                .and_then(|progress| progress.change.take());
+            self.close_progress();
+            self.show_saved(pending, change);
+            self.refresh_all();
+            return;
+        }
         if report.is_verified() {
             self.close_progress();
-            let text = if origin == Origin::Restore {
-                trf(
+            if origin == Origin::Restore {
+                self.announce(&trf(
                     "{channel} restored from backup and verified",
                     &[("channel", label)],
-                )
+                ));
             } else {
-                trf("Saved to {channel} and verified", &[("channel", label)])
-            };
-            let toast = adw::Toast::builder()
-                .title(&text)
-                .use_markup(false)
-                .button_label(tr("Show Backup"))
-                .action_name("win.show-backup")
-                .action_target(&key.to_variant())
-                .timeout(10)
-                .build();
-            self.toasts.add_toast(toast);
-            self.window
-                .upcast_ref::<gtk::Widget>()
-                .announce(&text, gtk::AccessibleAnnouncementPriority::Medium);
+                self.show_checked(label, &key);
+            }
             self.refresh_all();
             return;
         }
@@ -1037,12 +817,67 @@ impl Ui {
         self.refresh_all();
     }
 
+    fn show_checked(&self, label: &str, backup: &str) {
+        let text = trf("Saved to {channel} and verified", &[("channel", label)]);
+        let toast = adw::Toast::builder()
+            .title(&text)
+            .use_markup(false)
+            .button_label(tr("Show Backup"))
+            .action_name("win.show-backup")
+            .action_target(&backup.to_variant())
+            .timeout(10)
+            .build();
+        self.replace_toast(toast);
+        self.announce(&text);
+    }
+
+    fn show_saved(self: &Rc<Self>, pending: PendingStore, temp: Option<Temp>) {
+        let channel = pending.channel;
+        tracing::info!(
+            %channel,
+            backup = %pending.backup,
+            change = temp.is_some(),
+            "sound saved to the channel"
+        );
+        let text = trf("Saved to {channel}", &[("channel", channel.label())]);
+        self.announce(&text);
+        if self.model.borrow().channel == Some(channel) {
+            self.offer_undo(&text, Undo::Save { pending, temp });
+        } else {
+            self.toast(&text);
+        }
+    }
+
     pub(super) fn on_store_failed(self: &Rc<Self>, job: Option<&Job>, error: &EngineError) -> bool {
         let gone = error.is_disconnect();
         let text = report::chain(error);
         match job {
             Some(Job::ReadStoredName(channel)) => {
-                self.on_stored_name(*channel, Err(text));
+                tracing::warn!(%channel, error = %text, "stored name not read");
+                true
+            }
+            Some(Job::WriteParams) => {
+                let Some(channel) = self.requested_save() else {
+                    return false;
+                };
+                if gone {
+                    self.on_store_job_failed(channel, job, error);
+                    return false;
+                }
+                self.keep_unsent_edits();
+                self.drop_pending_writes("write failed");
+                self.progress_result(
+                    &trf(
+                        "Could not save to {channel}",
+                        &[("channel", channel.label())],
+                    ),
+                    &trf(
+                        "The last change could not be written: {error}\nThe channel was not changed.",
+                        &[("error", &text)],
+                    ),
+                    vec![Action::Close],
+                );
+                self.send(Command::ReadTemp, Job::ReadTemp);
                 true
             }
             Some(Job::BackupChannel { channel, .. }) => {
@@ -1152,7 +987,7 @@ impl Ui {
                     .use_markup(false)
                     .timeout(0)
                     .build();
-                self.toasts.add_toast(toast);
+                self.replace_toast(toast);
             }
             Some(pending) => {
                 let file = pending.backup.clone();
@@ -1256,13 +1091,14 @@ impl Ui {
         dialog.present(Some(&self.window));
     }
 
-    fn start_restore(self: &Rc<Self>, pending: PendingStore) -> bool {
-        if !self.can_write() || self.is_busy() {
+    pub(super) fn start_restore(self: &Rc<Self>, pending: PendingStore) -> bool {
+        if !self.can_play() {
             self.toast(&tr("Saving is not possible right now, nothing was written"));
             return false;
         }
         let channel = pending.channel;
         tracing::info!(%channel, backup = %pending.backup, "restore from backup confirmed");
+        self.set_temp_aside();
         self.flush_writes_now();
         self.close_progress();
         let title = trf(

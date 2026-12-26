@@ -43,6 +43,10 @@ pub enum EngineError {
         wanted: Channel,
         actual: Option<Channel>,
     },
+    #[error("the Katana left {left} for {current}")]
+    ChannelLeft { left: Channel, current: Channel },
+    #[error("the Katana left {left} for {current} in the middle of a write")]
+    ChannelOverwritten { left: Channel, current: Channel },
     #[error("stored preset is not valid UTF-8")]
     PresetEncoding,
     #[error("the Katana was disconnected")]
@@ -68,6 +72,13 @@ impl EngineError {
             Self::Midi(error) => error.is_disconnect(),
             _ => false,
         }
+    }
+
+    pub fn is_channel_left(&self) -> bool {
+        matches!(
+            self,
+            Self::ChannelLeft { .. } | Self::ChannelOverwritten { .. }
+        )
     }
 }
 

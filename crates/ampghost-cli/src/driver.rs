@@ -179,6 +179,26 @@ impl Driver {
         }
     }
 
+    fn write(&mut self, command: Command) -> Result<()> {
+        match self.request(command)? {
+            Event::WriteVerified(outcome) => print_outcome(&outcome),
+            other => bail!("unexpected engine event {other:?}"),
+        }
+        Ok(())
+    }
+
+    fn write_chain(&mut self, pattern: u8) -> Result<()> {
+        let profile = self.connected_profile()?;
+        match self.request(Command::WriteChain {
+            pattern,
+            channel: None,
+        })? {
+            Event::ChainWritten(outcome) => print_chain_outcome(&outcome, profile),
+            other => bail!("unexpected engine event {other:?}"),
+        }
+        Ok(())
+    }
+
     fn execute(
         &mut self,
         action: Action,
@@ -199,7 +219,7 @@ impl Driver {
             }
             Action::Backup { .. } => {
                 let key = backup_key.unwrap_or_else(default_backup_key);
-                match self.request(Command::BackupTemp { key })? {
+                match self.request(Command::BackupTemp { key, channel: None })? {
                     Event::BackupSaved { key, image } => {
                         println!("backup:     {}", backups.root().join(&key).display());
                         print_image(&image, &encode_syx(&image, FORMAT)?);
@@ -216,24 +236,19 @@ impl Driver {
                     std::fs::read(&file).with_context(|| format!("reading {}", file.display()))?;
                 let image = decode_syx(&bytes, FORMAT)?;
                 println!("writing:    {} ({})", file.display(), image.name());
-                match self.request(Command::WriteTemp(image))? {
-                    Event::WriteVerified(outcome) => print_outcome(&outcome),
-                    other => bail!("unexpected engine event {other:?}"),
-                }
+                self.write(Command::WriteTemp {
+                    image,
+                    channel: None,
+                })?;
             }
-            Action::WriteChain { pattern } => {
-                let profile = self.connected_profile()?;
-                match self.request(Command::WriteChain(pattern))? {
-                    Event::ChainWritten(outcome) => print_chain_outcome(&outcome, profile),
-                    other => bail!("unexpected engine event {other:?}"),
-                }
-            }
+            Action::WriteChain { pattern } => self.write_chain(pattern)?,
             Action::ReadParam { id } => self.read_param(&id)?,
             Action::WriteParam { id, value } => {
-                match self.request(Command::WriteParams(vec![ParamWrite { id, value }]))? {
-                    Event::WriteVerified(outcome) => print_outcome(&outcome),
-                    other => bail!("unexpected engine event {other:?}"),
-                }
+                let writes = vec![ParamWrite { id, value }];
+                self.write(Command::WriteParams {
+                    writes,
+                    channel: None,
+                })?;
             }
             Action::PresetSave { name } => match self.request(save_preset(name)?)? {
                 Event::PresetSaved { key, name } => println!("saved preset {name:?} as {key}"),
@@ -241,7 +256,7 @@ impl Driver {
             },
             Action::PresetApply { name } => {
                 let key = key_for(&name)?;
-                match self.request(Command::ApplyPreset { key })? {
+                match self.request(Command::ApplyPreset { key, channel: None })? {
                     Event::PresetApplied { key, name, outcome } => {
                         println!("applied preset {name:?} ({key})");
                         print_outcome(&outcome);
@@ -350,10 +365,10 @@ impl Driver {
                 let Some((_, image, _)) = images.pop() else {
                     bail!("no patch selected");
                 };
-                match self.request(Command::WriteTemp(image))? {
-                    Event::WriteVerified(outcome) => print_outcome(&outcome),
-                    other => bail!("unexpected engine event {other:?}"),
-                }
+                self.write(Command::WriteTemp {
+                    image,
+                    channel: None,
+                })?;
             }
             _ => bail!("this command runs without the amp"),
         }
@@ -365,7 +380,7 @@ impl Driver {
             std::fs::read(file).with_context(|| format!("reading {}", file.display()))?;
         let wanted = decode_syx(&original, FORMAT)?;
         println!("restoring:  {} ({})", file.display(), wanted.name());
-        match self.request(Command::RestoreBackup { key })? {
+        match self.request(Command::RestoreBackup { key, channel: None })? {
             Event::Restored { outcome, .. } => print_outcome(&outcome),
             other => bail!("unexpected engine event {other:?}"),
         }

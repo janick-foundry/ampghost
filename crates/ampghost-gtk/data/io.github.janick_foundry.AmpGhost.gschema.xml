@@ -13,9 +13,9 @@
       <default>false</default>
       <summary>Window maximized</summary>
     </key>
-    <key name="library-open" type="b">
-      <default>false</default>
-      <summary>Preset panel open</summary>
+    <key name="sounds-open" type="b">
+      <default>true</default>
+      <summary>Sounds column open</summary>
     </key>
     <key name="selected-block" type="s">
       <default>"amp"</default>
