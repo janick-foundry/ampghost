@@ -29,7 +29,7 @@ To update from an earlier version, install the new bundle over it. Your presets 
 flatpak install --user --reinstall ampghost-{version}-x86_64.flatpak
 ```
 
-More details, including how to uninstall, are in the [README]({repository}#installation).
+More details, including how to uninstall, are in the [README]({repository}#install).
 """
 USAGE = "usage: release.py prepare | release.py notes <tag>"
 
