@@ -424,6 +424,13 @@ impl Ui {
         self.jobs.borrow().iter().any(Job::shows_status)
     }
 
+    fn is_switching(&self) -> bool {
+        self.jobs
+            .borrow()
+            .iter()
+            .any(|job| matches!(job, Job::Switch(_)))
+    }
+
     fn can_write(&self) -> bool {
         writable(&self.model.borrow())
     }

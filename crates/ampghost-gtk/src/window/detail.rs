@@ -117,6 +117,10 @@ impl Ui {
         if self.updating.get() || !self.can_write() {
             return;
         }
+        if self.is_switching() {
+            tracing::info!(id, "ignoring an edit while the channel switches");
+            return;
+        }
         match edit {
             Edit::Discrete(value) => {
                 if self.stage_write(id, value) {
@@ -133,6 +137,8 @@ impl Ui {
                 if self.pending.borrow().contains_key(id) {
                     self.cancel_write_timer(id);
                     self.flush_writes();
+                } else if !self.in_flight.borrow().contains_key(id) {
+                    self.refresh_params();
                 }
             }
         }
