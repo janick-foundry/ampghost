@@ -1,0 +1,23 @@
+[package]
+name = "ampghost-tuner"
+description = "Guitar tuner on the dry USB audio input of the Katana"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[features]
+default = ["native"]
+native = ["dep:alsa", "dep:libc"]
+
+[dependencies]
+alsa = { workspace = true, optional = true }
+libc = { workspace = true, optional = true }
+thiserror.workspace = true
+tracing.workspace = true
+
+[lints]
+workspace = true

@@ -70,6 +70,17 @@ pub(super) fn build_header() -> Header {
     (header, title, status_label, light, reveal)
 }
 
+pub(super) fn build_status_page() -> (adw::StatusPage, gtk::Button) {
+    let retry_button = gtk::Button::builder()
+        .label(tr("Try Again"))
+        .action_name("win.reconnect")
+        .halign(gtk::Align::Center)
+        .css_classes(["pill", "suggested-action"])
+        .build();
+    let page = adw::StatusPage::builder().child(&retry_button).build();
+    (page, retry_button)
+}
+
 pub(super) fn build_shared_banner() -> adw::Banner {
     adw::Banner::builder()
         .use_markup(false)

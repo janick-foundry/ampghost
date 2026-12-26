@@ -828,6 +828,7 @@ pub fn shortcuts(parent: &impl IsA<gtk::Widget>) {
             vec![
                 (tr("Reload From Amp"), "<Control>r"),
                 (tr("Save to Channel"), "<Control><Shift>s"),
+                (tr("Tuner"), "<Control>t"),
             ],
         ),
         (

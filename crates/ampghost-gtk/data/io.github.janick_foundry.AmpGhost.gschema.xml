@@ -21,5 +21,9 @@
       <default>"amp"</default>
       <summary>Block selected in the signal chain</summary>
     </key>
+    <key name="tuner-sharps" type="b">
+      <default>false</default>
+      <summary>Tuner names notes with sharps instead of flats</summary>
+    </key>
   </schema>
 </schemalist>

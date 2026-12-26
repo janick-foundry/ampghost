@@ -11,8 +11,16 @@ const HEIGHT: &str = "window-height";
 const MAXIMIZED: &str = "window-maximized";
 const LIBRARY_OPEN: &str = "library-open";
 const SELECTED_BLOCK: &str = "selected-block";
+const TUNER_SHARPS: &str = "tuner-sharps";
 
-const KEYS: [&str; 5] = [WIDTH, HEIGHT, MAXIMIZED, LIBRARY_OPEN, SELECTED_BLOCK];
+const KEYS: [&str; 6] = [
+    WIDTH,
+    HEIGHT,
+    MAXIMIZED,
+    LIBRARY_OPEN,
+    SELECTED_BLOCK,
+    TUNER_SHARPS,
+];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct Layout {
@@ -21,6 +29,7 @@ pub(super) struct Layout {
     pub(super) maximized: bool,
     pub(super) library_open: bool,
     pub(super) selected_block: &'static str,
+    pub(super) tuner_sharps: bool,
 }
 
 impl Layout {
@@ -30,6 +39,7 @@ impl Layout {
         maximized: false,
         library_open: false,
         selected_block: "amp",
+        tuner_sharps: false,
     };
 
     pub(super) fn load(settings: Option<&gio::Settings>) -> Self {
@@ -44,6 +54,7 @@ impl Layout {
             library_open: settings.boolean(LIBRARY_OPEN),
             selected_block: blocks::spec(&block)
                 .map_or(Self::DEFAULT.selected_block, |spec| spec.key),
+            tuner_sharps: settings.boolean(TUNER_SHARPS),
         }
     }
 
@@ -59,6 +70,10 @@ impl Layout {
             (
                 SELECTED_BLOCK,
                 settings.set_string(SELECTED_BLOCK, self.selected_block),
+            ),
+            (
+                TUNER_SHARPS,
+                settings.set_boolean(TUNER_SHARPS, self.tuner_sharps),
             ),
         ];
         for (key, result) in written {
@@ -100,6 +115,7 @@ impl Ui {
             maximized: self.window.is_maximized(),
             library_open,
             selected_block: self.model.borrow().selected,
+            tuner_sharps: self.tuner_sharps.get(),
         };
         layout.save(settings);
         tracing::debug!(?layout, "window layout remembered");

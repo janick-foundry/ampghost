@@ -22,6 +22,7 @@ ampghost-midi = { workspace = true, features = ["native"] }
 ampghost-params.workspace = true
 ampghost-protocol.workspace = true
 ampghost-store.workspace = true
+ampghost-tuner = { workspace = true, features = ["native"] }
 anyhow.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true

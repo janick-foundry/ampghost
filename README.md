@@ -33,6 +33,8 @@ and reconnects whenever you unplug it and plug it back in. Check
 - Switch the amp's channels and save your sound to any of the A and B channels
 - Back up the whole amp to one file, with its system settings and all channels
 - Turn a knob on the amp and the window follows
+- Tune your guitar with the built-in tuner: it listens through the amp's USB cable, so you need
+  nothing else
 - Bring your own tones: import `.tsl` files from
   [BOSS Tone Exchange](https://bosstoneexchange.com/gear/katana_mk2/) or from the community at
   [GuitarPatches](https://www.guitarpatches.com/patches.php?unit=KATANAMKII), and try them on the

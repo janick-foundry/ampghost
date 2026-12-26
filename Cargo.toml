@@ -5,6 +5,7 @@ members = [
     "crates/ampghost-params",
     "crates/ampghost-midi",
     "crates/ampghost-store",
+    "crates/ampghost-tuner",
     "crates/ampghost-engine",
     "crates/ampghost-cli",
     "crates/ampghost-gtk",
@@ -24,6 +25,7 @@ ampghost-protocol = { path = "crates/ampghost-protocol" }
 ampghost-params = { path = "crates/ampghost-params" }
 ampghost-midi = { path = "crates/ampghost-midi", default-features = false }
 ampghost-store = { path = "crates/ampghost-store" }
+ampghost-tuner = { path = "crates/ampghost-tuner", default-features = false }
 ampghost-engine = { path = "crates/ampghost-engine", default-features = false }
 thiserror = "2.0.21"
 anyhow = "1.0.105"
@@ -62,3 +64,6 @@ must_use_candidate = "allow"
 missing_errors_doc = "allow"
 missing_panics_doc = "allow"
 return_self_not_must_use = "allow"
+
+[profile.dev.package.ampghost-tuner]
+opt-level = 2

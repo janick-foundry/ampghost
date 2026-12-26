@@ -7,6 +7,7 @@ mod jobs;
 mod library;
 mod params_view;
 mod report;
+mod tuner;
 mod window;
 
 use adw::prelude::*;

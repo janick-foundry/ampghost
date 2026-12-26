@@ -26,6 +26,7 @@ use crate::i18n::{tr, trf};
 use crate::jobs::{FollowUp, Job, Jobs};
 use crate::params_view::ParamsView;
 use crate::report;
+use crate::tuner;
 
 mod chain;
 mod detail;
@@ -41,7 +42,7 @@ use detail::{build_detail, build_editor};
 use layout::Layout;
 use model::{Held, Model, Trial, editable_differs, writable};
 use sidebar::{build_sidebar, build_split};
-use status::{build_channels, build_header, build_shared_banner};
+use status::{build_channels, build_header, build_shared_banner, build_status_page};
 
 type Handler = Box<dyn Fn(&Rc<Ui>)>;
 
@@ -66,6 +67,7 @@ pub struct Ui {
     split: adw::OverlaySplitView,
     content_toggle: gtk::Revealer,
     sidebar_restore: Cell<bool>,
+    tuner_sharps: Rc<Cell<bool>>,
     status_page: adw::StatusPage,
     retry_button: gtk::Button,
     chain_box: gtk::Box,
@@ -146,6 +148,7 @@ fn install_actions(app: &adw::Application, ui: &Rc<Ui>) {
         "reconnect",
         Box::new(|ui| ui.send_when_idle(Command::Detect, Job::Detect)),
     );
+    simple("tuner", Box::new(|ui| ui.open_tuner()));
     simple("save-to-channel", Box::new(Ui::prompt_save_to_channel));
     simple("clear-sound", Box::new(Ui::prompt_clear_sound));
     let undo_clear = gio::SimpleAction::new("undo-clear", Some(glib::VariantTy::STRING));
@@ -224,10 +227,15 @@ fn install_actions(app: &adw::Application, ui: &Rc<Ui>) {
     let quit_ui = Rc::clone(ui);
     quit.connect_activate(move |_, _| quit_ui.window.close());
     app.add_action(&quit);
+    install_shortcuts(app);
+}
+
+fn install_shortcuts(app: &adw::Application) {
     app.set_accels_for_action("win.reload", &["<Control>r"]);
     app.set_accels_for_action("win.save-preset", &["<Control>s"]);
     app.set_accels_for_action("win.save-to-channel", &["<Control><Shift>s"]);
     app.set_accels_for_action("win.search", &["<Control>f"]);
+    app.set_accels_for_action("win.tuner", &["<Control>t"]);
     app.set_accels_for_action("app.quit", &["<Control>q"]);
     app.set_accels_for_action("window.close", &["<Control>w"]);
     app.set_accels_for_action("win.shortcuts", &["<Control>question"]);
@@ -235,6 +243,9 @@ fn install_actions(app: &adw::Application, ui: &Rc<Ui>) {
 
 fn main_menu() -> gio::Menu {
     let menu = gio::Menu::new();
+    let tools = gio::Menu::new();
+    tools.append(Some(&tr("Tuner")), Some("win.tuner"));
+    menu.append_section(None, &tools);
     let amp = gio::Menu::new();
     amp.append(Some(&tr("Reload From Amp")), Some("win.reload"));
     amp.append(Some(&tr("Reconnect")), Some("win.reconnect"));
@@ -275,13 +286,7 @@ impl Ui {
         let detail = build_detail();
         let editor = build_editor(&channel_section, &chain, &detail.clamp, &output);
 
-        let retry_button = gtk::Button::builder()
-            .label(tr("Try Again"))
-            .action_name("win.reconnect")
-            .halign(gtk::Align::Center)
-            .css_classes(["pill", "suggested-action"])
-            .build();
-        let status_page = adw::StatusPage::builder().child(&retry_button).build();
+        let (status_page, retry_button) = build_status_page();
         let stack = gtk::Stack::builder()
             .transition_type(gtk::StackTransitionType::Crossfade)
             .build();
@@ -329,6 +334,7 @@ impl Ui {
             split: split.clone(),
             content_toggle,
             sidebar_restore: Cell::new(layout.library_open),
+            tuner_sharps: Rc::new(Cell::new(layout.tuner_sharps)),
             status_page,
             retry_button,
             chain_box,
@@ -381,6 +387,12 @@ impl Ui {
             return glib::Propagation::Stop;
         }
         glib::Propagation::Proceed
+    }
+
+    fn open_tuner(&self) {
+        if self.window.visible_dialog().is_none() {
+            tuner::present(&self.window, &self.tuner_sharps);
+        }
     }
 
     fn stop_engine(&self) {
@@ -1054,6 +1066,7 @@ impl Ui {
             ("import-tone", writable && !busy),
             ("export-presets", writable && !busy && has_presets),
             ("search", writable),
+            ("tuner", writable),
         ] {
             if let Some(action) = self
                 .window

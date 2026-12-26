@@ -280,3 +280,20 @@
 .save-target-row .channel-button:checked:active {
   background-image: image(color-mix(in srgb, currentColor 20%, transparent));
 }
+
+.tuner-note {
+  font-size: 72px;
+  font-weight: 800;
+  line-height: 1;
+}
+
+.tuner-hint {
+  font-size: 1.2em;
+  font-feature-settings: "tnum";
+}
+
+.tuner-note.in-tune,
+.tuner-scale.in-tune,
+.tuner-hint.in-tune {
+  color: var(--success-color);
+}

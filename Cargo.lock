@@ -71,6 +71,7 @@ dependencies = [
  "ampghost-params",
  "ampghost-protocol",
  "ampghost-store",
+ "ampghost-tuner",
  "anyhow",
  "futures-channel",
  "futures-util",
@@ -119,6 +120,16 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "ampghost-tuner"
+version = "0.6.0"
+dependencies = [
+ "alsa",
+ "libc",
+ "thiserror 2.0.21",
+ "tracing",
 ]
 
 [[package]]
