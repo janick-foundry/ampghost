@@ -11,7 +11,7 @@ Control your BOSS Katana MK II amp from Linux
 [![Flatpak](https://img.shields.io/badge/Flatpak-x86__64-4A86CF?logo=flatpak&logoColor=white)](https://github.com/janick-foundry/ampghost/releases/latest)
 [![Made with libadwaita 1.10](https://img.shields.io/badge/made_with-libadwaita_1.10-4A86CF?logo=gnome&logoColor=white)](https://gnome.pages.gitlab.gnome.org/libadwaita/)
 
-<img src="docs/screenshots/main-window.png" alt="AmpGhost editing the Amp block of a Katana 50 MK II, half in the dark and half in the light style">
+<img src="docs/screenshots/main-window.png" alt="AmpGhost with the channels and sounds of a Katana 50 MK II beside its signal chain, half in the dark and half in the light style">
 
 </div>
 
@@ -26,27 +26,50 @@ and reconnects whenever you unplug it and plug it back in. Check
 
 ## Features
 
-- Shape your sound live: see the whole signal chain, switch effects on and off, change their order
-  and tune the amp and every effect
-- Your Katana is safe: a sound is stored to a channel only when you press Save, the sound you had
-  is backed up before another one replaces it, and every change is read back from the amp and
-  checked
-- Switch the amp's channels and save your sound to any of the A and B channels
-- Back up the whole amp to one file, with its system settings and all channels
-- Turn a knob on the amp and the window follows
-- Tune your guitar with the built-in tuner: it listens through the amp's USB cable, so you need
-  nothing else
-- Bring your own tones: import `.tsl` files from
-  [BOSS Tone Exchange](https://bosstoneexchange.com/gear/katana_mk2/) or from the community at
-  [GuitarPatches](https://www.guitarpatches.com/patches.php?unit=KATANAMKII), and try them on the
-  amp before you keep them
-- Save your own sounds as presets on your computer, or export them to a `.tsl` file and share them
-- Follows your light or dark style, like any GNOME app
-- Installs on any Linux distribution that has Flatpak
-- Keyboard shortcuts for the common actions
-- Tested on my own Katana 50 MK II before every release
+### Pick a channel, pick a sound, play
+
+Play the sound stored in an A or B channel or one of your presets, and save the one you like to that
+channel with one click. Changed your mind? Press Undo right after and the previous sound is back.
+
+<div align="center">
+
+<img src="docs/screenshots/channels-and-sounds.png" width="490" alt="The channels of the amp with the names of their sounds, and beside them the stored sound, an unsaved change ready to be saved and the local presets">
+
+</div>
+
+### Bring your own tones
+
+Import `.tsl` files from [BOSS Tone Exchange](https://bosstoneexchange.com/gear/katana_mk2/) or from
+the community at [GuitarPatches](https://www.guitarpatches.com/patches.php?unit=KATANAMKII), and try
+them on the amp before you keep them.
 
 <img src="docs/screenshots/import-preset.png" alt="Importing a liveset: pick one of its patches, try it on the amp, then save it or all of them as presets">
+
+### Tune your guitar
+
+The built-in tuner listens through the amp's USB cable, so you need nothing else.
+
+<div align="center">
+
+<img src="docs/screenshots/tuner.png" width="700" alt="The tuner: the note A six cents flat, and the same note in tune">
+
+</div>
+
+### And more
+
+- Your Katana is safe: a sound is stored to a channel only when you press Save or undo a save, the
+  sound you had is backed up before another one replaces it, and every change is read back from the
+  amp and checked
+- Shape your sound live: see the whole signal chain, switch effects on and off, change their order
+  and tune the amp and every effect
+- Turn a knob on the amp or press the foot switch, and the window follows
+- Choose what your [foot switch](#foot-switches) does: change the channel, change the bank or turn
+  the solo on and off
+- Set the delay to the tempo of the song: tap it or type the BPM
+- Back up the whole amp to one file, with its system settings and all channels
+- Save your own sounds as presets on your computer, or export them to a `.tsl` file and share them
+- Control the whole app from the keyboard, with shortcuts for the common actions
+- Tested on my own Katana 50 MK II before every release
 
 ## Supported hardware
 
@@ -64,6 +87,15 @@ AmpGhost handles the models that are not tested yet the same way the official BO
 does, but nobody has tried it on one of them yet. If you own one,
 [send a test report](https://github.com/janick-foundry/ampghost/issues/new?template=test-report.md) and tell us how it went.
 The Katana MK III is not supported.
+
+### Foot switches
+
+| Model | Supported | Real pedal |
+| --- | --- | --- |
+| BOSS FS-7 | ✅ Yes | ✅ Tested |
+| BOSS FS-6 | ✅ Yes | ❔ Not tested yet, [can you help?](https://github.com/janick-foundry/ampghost/issues/new?template=test-report.md) |
+| BOSS FS-5L | ✅ Yes | ❔ Not tested yet, [can you help?](https://github.com/janick-foundry/ampghost/issues/new?template=test-report.md) |
+| BOSS FS-5U | ✅ Yes | ❔ Not tested yet, [can you help?](https://github.com/janick-foundry/ampghost/issues/new?template=test-report.md) |
 
 ## Install
 

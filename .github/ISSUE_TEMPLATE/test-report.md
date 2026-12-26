@@ -14,5 +14,6 @@ Tick what worked and leave the rest empty:
 - [ ] Changing the sound from the window, and the window following the knobs on the amp
 - [ ] Save to Channel. Which channels did you try?
 - [ ] Backing up the whole amp
+- [ ] Foot switch. Which one did you try?
 
 **What did not work?**
