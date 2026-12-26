@@ -130,31 +130,11 @@ pub(super) fn refresh_node_state(card: &Card, selected: bool) {
     }
 }
 
-pub(super) fn mini_node(spec: &'static BlockSpec) -> gtk::Box {
-    let title = tr(spec.title);
-    let icon = gtk::Image::builder()
-        .icon_name(spec.icon)
-        .pixel_size(MINI_ICON)
-        .hexpand(true)
-        .halign(gtk::Align::Center)
-        .valign(gtk::Align::Center)
-        .build();
-    let node = gtk::Box::builder()
-        .css_classes(["chain-mini"])
-        .halign(gtk::Align::Center)
-        .valign(gtk::Align::Center)
-        .tooltip_text(&title)
-        .build();
-    node.append(&icon);
-    node.update_property(&[gtk::accessible::Property::Label(&title)]);
-    node
-}
-
 pub(super) const NODE_WIDTH: i32 = 104;
 
 pub(super) const NODE_HEIGHT: i32 = 96;
 
-pub(super) const NODE_GAP: i32 = 20;
+pub(super) const NODE_GAP: i32 = 12;
 
 pub(super) const ROW_INSET: i32 = 12;
 
@@ -165,8 +145,6 @@ pub(super) const NODE_CHARS: i32 = 11;
 pub(super) const NODE_INSET: i32 = 10;
 
 pub(super) const POWER_INSET: i32 = 4;
-
-pub(super) const MINI_ICON: i32 = 16;
 
 impl Ui {
     pub(super) fn connect_chain_picker(self: &Rc<Self>) {
@@ -418,10 +396,6 @@ impl Ui {
         }
         let mut cards = Vec::new();
         for spec in order {
-            if spec.mini {
-                self.chain_box.append(&mini_node(spec));
-                continue;
-            }
             let card = self.make_card(spec);
             if spec.chain_label.is_none() {
                 self.extras_box.append(&card.root);

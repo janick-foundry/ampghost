@@ -90,7 +90,6 @@ pub struct BlockSpec {
     pub subs: Subs,
     pub icon: &'static str,
     pub category: Category,
-    pub mini: bool,
     pub tempo: Option<TempoSpec>,
 }
 
@@ -115,7 +114,6 @@ const fn block(
         subs: Subs::Shared,
         icon: "ampghost-fx-symbolic",
         category: Category::Other,
-        mini: false,
         tempo: None,
     }
 }
@@ -126,10 +124,6 @@ const fn look(spec: BlockSpec, icon: &'static str, category: Category) -> BlockS
         category,
         ..spec
     }
-}
-
-const fn mini(spec: BlockSpec) -> BlockSpec {
-    BlockSpec { mini: true, ..spec }
 }
 
 const fn typed(spec: BlockSpec, family: &'static str) -> BlockSpec {
@@ -203,7 +197,7 @@ const PATCH_SECTIONS: [SectionSpec; 1] = [SectionSpec {
 
 const PEDAL_FX_TYPES: &str = "pedal_fx";
 
-pub static BLOCKS: [BlockSpec; 16] = [
+pub static BLOCKS: [BlockSpec; 15] = [
     look(
         block(
             "booster",
@@ -383,11 +377,6 @@ pub static BLOCKS: [BlockSpec; 16] = [
         "ampghost-pedal-fx-symbolic",
         Category::Other,
     ),
-    mini(look(
-        block("cab", "Cabinet", Some("CAB"), None, None, None, &[]),
-        "ampghost-cab-symbolic",
-        Category::Other,
-    )),
     look(
         sectioned(
             block(
@@ -572,7 +561,7 @@ fn spec_for_code(table: &ParamTable, code: u8) -> Option<&'static BlockSpec> {
 }
 
 pub fn reorderable(spec: &BlockSpec) -> bool {
-    spec.chain_label.is_some() && !spec.mini
+    spec.chain_label.is_some()
 }
 
 pub fn pattern_label(table: &ParamTable, pattern: &[u8]) -> String {

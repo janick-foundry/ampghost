@@ -151,14 +151,6 @@
   border-radius: 4px;
 }
 
-.chain-mini {
-  min-width: 28px;
-  min-height: 28px;
-  border-radius: 14px;
-  background-color: color-mix(in srgb, currentColor 8%, transparent);
-  color: color-mix(in srgb, currentColor 70%, transparent);
-}
-
 .detail-sheet {
   background-color: var(--window-bg-color);
   background-image: linear-gradient(var(--card-bg-color), var(--card-bg-color));
