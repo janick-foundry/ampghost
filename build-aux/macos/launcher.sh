@@ -1,11 +1,10 @@
 #!/bin/bash
-# Starts AmpGhost from its bundle: points GTK at the bundled data and writes
-# what the application prints to a file next to the bundle.
+# Starts AmpGhost from its bundle: points GTK at the bundled data and keeps
+# what the application prints in ~/Library/Logs/AmpGhost.log until the next
+# start.
 contents=$(cd "$(dirname "$0")/.." && pwd)
-logs=$(cd "$contents/../.." && pwd)
-[ -w "$logs" ] || logs=$HOME/Library/Logs
+logs=$HOME/Library/Logs
+mkdir -p "$logs"
 
-export XDG_DATA_DIRS="$contents/Resources/share"
-export RUST_LOG="${RUST_LOG:-debug}" NO_COLOR=1
-
-exec "$contents/MacOS/ampghost-bin" "$@" >"$logs/ampghost-$(date +%Y%m%d-%H%M%S).txt" 2>&1
+export XDG_DATA_DIRS="$contents/Resources/share" NO_COLOR=1
+exec "$contents/MacOS/ampghost-bin" "$@" >"$logs/AmpGhost.log" 2>&1
