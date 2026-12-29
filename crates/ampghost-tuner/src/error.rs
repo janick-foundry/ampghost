@@ -7,14 +7,16 @@ pub enum TunerError {
     Disconnected,
     #[error("another application is using the audio input of the Katana")]
     Busy,
-    #[cfg(feature = "native")]
+    #[cfg(all(feature = "native", target_os = "linux"))]
     #[error("reading the audio input of the Katana failed")]
     Audio(#[source] alsa::Error),
+    #[error("the tuner does not work on this system yet")]
+    Unsupported,
     #[error("the tuner could not be started")]
     Thread(#[source] std::io::Error),
 }
 
-#[cfg(feature = "native")]
+#[cfg(all(feature = "native", target_os = "linux"))]
 impl From<alsa::Error> for TunerError {
     fn from(error: alsa::Error) -> Self {
         match error.errno() {

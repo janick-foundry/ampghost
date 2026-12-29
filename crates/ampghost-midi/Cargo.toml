@@ -15,9 +15,11 @@ native = ["dep:midir", "dep:alsa"]
 
 [dependencies]
 midir = { workspace = true, optional = true }
-alsa = { workspace = true, optional = true }
 thiserror.workspace = true
 tracing.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+alsa = { workspace = true, optional = true }
 
 [lints]
 workspace = true

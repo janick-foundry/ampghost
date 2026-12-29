@@ -1,25 +1,22 @@
 use std::collections::BTreeSet;
 use std::ffi::CStr;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, PoisonError, Weak, mpsc};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use alsa::poll::Descriptors;
 use alsa::seq::{
     Addr, ClientIter, EventType, PortCap, PortIter, PortSubscribe, PortSubscribeIter, PortType,
     QuerySubsType, Seq,
 };
-use midir::{Ignore, MidiInput, MidiInputConnection, MidiOutput, MidiOutputConnection};
 
-use crate::assemble::SysexAssembler;
+use crate::connection::MidirTransport;
 use crate::error::MidiError;
 use crate::transport::{MidiBackend, MidiTransport, PortInfo, PortWatch};
 
-const CLIENT_NAME: &str = "ampghost";
 const WATCH_CLIENT_NAME: &CStr = c"ampghost-watch";
 const ANNOUNCE_PORT_NAME: &CStr = c"announce";
-const RECEIVE_SLICE: Duration = Duration::from_millis(50);
 const WATCH_SLICE_MILLIS: i32 = 200;
 
 #[derive(Debug)]
@@ -202,14 +199,12 @@ impl MidiBackend for MidirBackend {
         let seq = Seq::open(None, None, true)?;
         let address = port_address(&seq, &port.name)?;
         let senders_before = sender_clients(&seq, address);
-        let (sender, receiver) = mpsc::channel();
-        let input = connect_input(&port.name, sender)?;
-        let output = connect_output(&port.name)?;
+        let gone = Arc::new(AtomicBool::new(false));
+        let transport = MidirTransport::connect(&port.name, Arc::clone(&gone))?;
         let own_senders = sender_clients(&seq, address)
             .difference(&senders_before)
             .copied()
             .collect();
-        let gone = Arc::new(AtomicBool::new(false));
         self.open
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -219,13 +214,7 @@ impl MidiBackend for MidirBackend {
                 own_senders,
             });
         tracing::debug!(port = %port.name, "opened MIDI port");
-        Ok(Box::new(MidirTransport {
-            name: port.name.clone(),
-            _input: input,
-            output,
-            receiver,
-            gone,
-        }))
+        Ok(Box::new(transport))
     }
 
     fn watch(&self, notify: Box<dyn Fn() + Send>) -> Result<PortWatch, MidiError> {
@@ -252,113 +241,4 @@ impl MidiBackend for MidirBackend {
         }
         Ok(names.into_iter().collect())
     }
-}
-
-struct InputState {
-    sender: mpsc::Sender<Vec<u8>>,
-    assembler: SysexAssembler,
-}
-
-struct MidirTransport {
-    name: String,
-    _input: MidiInputConnection<InputState>,
-    output: MidiOutputConnection,
-    receiver: mpsc::Receiver<Vec<u8>>,
-    gone: Arc<AtomicBool>,
-}
-
-impl MidirTransport {
-    fn check_present(&self) -> Result<(), MidiError> {
-        if self.gone.load(Ordering::SeqCst) {
-            Err(MidiError::PortGone(self.name.clone()))
-        } else {
-            Ok(())
-        }
-    }
-}
-
-impl MidiTransport for MidirTransport {
-    fn port_name(&self) -> &str {
-        &self.name
-    }
-
-    fn is_present(&self) -> bool {
-        !self.gone.load(Ordering::SeqCst)
-    }
-
-    fn send(&mut self, message: &[u8]) -> Result<(), MidiError> {
-        self.check_present()?;
-        tracing::trace!(bytes = ?message, "midi out");
-        self.output.send(message).map_err(MidiError::from)
-    }
-
-    fn receive(&mut self, timeout: Duration) -> Result<Option<Vec<u8>>, MidiError> {
-        let deadline = Instant::now() + timeout;
-        loop {
-            self.check_present()?;
-            let remaining = deadline.saturating_duration_since(Instant::now());
-            match self.receiver.recv_timeout(remaining.min(RECEIVE_SLICE)) {
-                Ok(message) => return Ok(Some(message)),
-                Err(mpsc::RecvTimeoutError::Timeout) if remaining <= RECEIVE_SLICE => {
-                    return Ok(None);
-                }
-                Err(mpsc::RecvTimeoutError::Timeout) => {}
-                Err(mpsc::RecvTimeoutError::Disconnected) => return Err(MidiError::Disconnected),
-            }
-        }
-    }
-}
-fn on_input(_stamp: u64, chunk: &[u8], state: &mut InputState) {
-    let sender = &state.sender;
-    state.assembler.push(chunk, |message| {
-        if sender.send(message).is_err() {
-            tracing::debug!("MIDI receiver gone");
-        }
-    });
-}
-
-fn connect_input(
-    name: &str,
-    sender: mpsc::Sender<Vec<u8>>,
-) -> Result<MidiInputConnection<InputState>, MidiError> {
-    let mut input = MidiInput::new(CLIENT_NAME)?;
-    input.ignore(Ignore::None);
-    let port = input
-        .ports()
-        .into_iter()
-        .find(|port| {
-            input
-                .port_name(port)
-                .is_ok_and(|candidate| candidate == name)
-        })
-        .ok_or_else(|| MidiError::PortNotFound(name.to_owned()))?;
-    let state = InputState {
-        sender,
-        assembler: SysexAssembler::default(),
-    };
-    input
-        .connect(&port, CLIENT_NAME, on_input, state)
-        .map_err(|error| MidiError::Connect {
-            port: name.to_owned(),
-            kind: error.kind(),
-        })
-}
-
-fn connect_output(name: &str) -> Result<MidiOutputConnection, MidiError> {
-    let output = MidiOutput::new(CLIENT_NAME)?;
-    let port = output
-        .ports()
-        .into_iter()
-        .find(|port| {
-            output
-                .port_name(port)
-                .is_ok_and(|candidate| candidate == name)
-        })
-        .ok_or_else(|| MidiError::PortNotFound(name.to_owned()))?;
-    output
-        .connect(&port, CLIENT_NAME)
-        .map_err(|error| MidiError::Connect {
-            port: name.to_owned(),
-            kind: error.kind(),
-        })
 }
