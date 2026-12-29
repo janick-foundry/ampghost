@@ -5,6 +5,7 @@ use crate::dialogs;
 use crate::i18n::{tr, trf};
 use crate::report;
 
+const DIALOG_NAME: &str = "add-presets";
 const DIALOG_WIDTH: i32 = 460;
 const SPACING: i32 = 24;
 
@@ -48,11 +49,20 @@ pub fn present(parent: &impl IsA<gtk::Window>) {
     toolbar.add_top_bar(&adw::HeaderBar::new());
     toolbar.set_content(Some(&scrolled));
     let dialog = adw::Dialog::builder()
+        .name(DIALOG_NAME)
         .title(tr("Add Presets"))
         .content_width(DIALOG_WIDTH)
         .child(&toolbar)
         .build();
     dialog.present(Some(window));
+}
+
+pub fn close(window: &adw::ApplicationWindow) {
+    if let Some(dialog) = window.visible_dialog()
+        && dialog.widget_name() == DIALOG_NAME
+    {
+        dialog.close();
+    }
 }
 
 fn build_download_group(window: &gtk::Window) -> adw::PreferencesGroup {

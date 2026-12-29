@@ -2,9 +2,10 @@
 Type=Application
 Name=AmpGhost
 Comment=Edit the sound of a BOSS Katana MK II amplifier
-Exec=ampghost
+Exec=ampghost %U
 Icon=io.github.janick_foundry.AmpGhost
 Terminal=false
+MimeType=application/x-boss-tone-studio-liveset;
 Categories=AudioVideo;Audio;Music;GTK;GNOME;
 Keywords=guitar;amp;amplifier;boss;katana;midi;
 StartupNotify=true

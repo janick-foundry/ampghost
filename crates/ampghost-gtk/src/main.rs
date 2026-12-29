@@ -28,6 +28,7 @@ fn main() -> glib::ExitCode {
     let app = adw::Application::builder()
         .application_id(APP_ID)
         .resource_base_path("/io/github/janick_foundry/AmpGhost")
+        .flags(gio::ApplicationFlags::HANDLES_OPEN)
         .build();
     app.connect_activate(|app| {
         if let Some(window) = app.active_window() {
@@ -37,6 +38,12 @@ fn main() -> glib::ExitCode {
         if let Err(error) = window::present(app) {
             tracing::error!("starting the window failed: {error:#}");
             app.quit();
+        }
+    });
+    app.connect_open(|app, files, _| {
+        app.activate();
+        if let (Some(window), Some(file)) = (app.active_window(), files.first()) {
+            window::open_tone_file(&window, file);
         }
     });
     #[cfg(unix)]

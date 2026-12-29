@@ -28,6 +28,7 @@
         "cargo --offline build --release --locked -p ampghost-gtk",
         "install -Dm755 target/release/ampghost -t /app/bin",
         "install -Dm644 crates/ampghost-gtk/data/io.github.janick_foundry.AmpGhost.desktop -t /app/share/applications",
+        "install -Dm644 crates/ampghost-gtk/data/io.github.janick_foundry.AmpGhost.mime.xml -t /app/share/mime/packages",
         "install -Dm644 crates/ampghost-gtk/data/io.github.janick_foundry.AmpGhost.metainfo.xml -t /app/share/metainfo",
         "install -Dm644 crates/ampghost-gtk/data/io.github.janick_foundry.AmpGhost.gschema.xml -t /app/share/glib-2.0/schemas",
         "glib-compile-schemas --strict /app/share/glib-2.0/schemas",

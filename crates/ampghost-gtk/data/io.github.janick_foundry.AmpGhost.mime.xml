@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="application/x-boss-tone-studio-liveset">
+    <comment>BOSS TONE STUDIO liveset</comment>
+    <sub-class-of type="application/json"/>
+    <generic-icon name="audio-x-generic"/>
+    <glob pattern="*.tsl"/>
+  </mime-type>
+</mime-info>

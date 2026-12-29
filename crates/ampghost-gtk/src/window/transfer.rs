@@ -10,6 +10,7 @@ use ampghost_store::{FullBackup, TSL_MAX_PATCHES};
 use anyhow::Result;
 use gtk::{gio, glib};
 
+use crate::add_presets;
 use crate::dialogs::{self, Conflict, ImportChoice};
 use crate::files::{self, ToneFile};
 use crate::i18n::{tr, trf};
@@ -322,6 +323,43 @@ impl Ui {
                 Err(error) => tracing::debug!(%error, "open dialog closed"),
             },
         );
+    }
+
+    pub(super) fn open_tone_file(self: &Rc<Self>, file: &gio::File) {
+        add_presets::close(&self.window);
+        let Some(path) = file.path() else {
+            self.toast(&tr("Choose a local file"));
+            return;
+        };
+        tracing::info!(path = %path.display(), "file opened from outside");
+        self.opened_file.replace(Some(path));
+        self.import_opened_file();
+    }
+
+    pub(super) fn connect_opened_file(self: &Rc<Self>) {
+        let weak = Rc::downgrade(self);
+        self.window.connect_visible_dialog_notify(move |_| {
+            let weak = weak.clone();
+            glib::idle_add_local_once(move || {
+                if let Some(ui) = weak.upgrade() {
+                    ui.import_opened_file();
+                }
+            });
+        });
+    }
+
+    pub(super) fn import_opened_file(self: &Rc<Self>) {
+        if !self.can_write()
+            || self.is_busy()
+            || self.window.visible_dialog().is_some()
+            || self.model.borrow().trial != Trial::Idle
+        {
+            return;
+        }
+        let opened = self.opened_file.take();
+        if let Some(path) = opened {
+            self.load_tone_file(path);
+        }
     }
 
     pub(super) fn load_tone_file(self: &Rc<Self>, path: PathBuf) {

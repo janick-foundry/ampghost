@@ -97,10 +97,13 @@ pub struct Ui {
     cards: RefCell<Vec<Card>>,
     chain_keys: RefCell<Vec<&'static str>>,
     latest_toast: RefCell<Option<adw::Toast>>,
+    opened_file: RefCell<Option<PathBuf>>,
     offer: RefCell<Option<undo::Offer>>,
     returning: Cell<bool>,
     params: RefCell<Option<ParamsView>>,
 }
+
+const OPEN_TONE_FILE: &str = "win.open-tone-file";
 
 pub fn present(app: &adw::Application) -> Result<()> {
     let table = ampghost_params::table().context("loading the parameter table")?;
@@ -109,6 +112,7 @@ pub fn present(app: &adw::Application) -> Result<()> {
     tracing::info!(data = %bridge.data_dir.display(), "engine started");
     let ui = Ui::build(app, table, bridge.handle, bridge.backups_dir, bridge.cancel);
     install_actions(app, &ui);
+    ui.connect_opened_file();
     pump_events(&ui, bridge.events);
     let shutdown_ui = Rc::clone(&ui);
     app.connect_shutdown(move |_| shutdown_ui.stop_engine());
@@ -118,6 +122,13 @@ pub fn present(app: &adw::Application) -> Result<()> {
     ui.send(Command::Detect, Job::Detect);
     ui.refresh_all();
     Ok(())
+}
+
+pub fn open_tone_file(window: &gtk::Window, file: &gio::File) {
+    let uri = file.uri().to_variant();
+    if let Err(error) = WidgetExt::activate_action(window, OPEN_TONE_FILE, Some(&uri)) {
+        tracing::error!(%error, "passing the opened file to the window failed");
+    }
 }
 
 fn pump_events(ui: &Rc<Ui>, mut events: UnboundedReceiver<Envelope>) {
@@ -163,6 +174,14 @@ fn install_actions(app: &adw::Application, ui: &Rc<Ui>) {
     simple("backup-amp", Box::new(Ui::choose_backup_file));
     simple("add-presets", Box::new(|ui| ui.open_add_presets()));
     simple("import-tone", Box::new(Ui::choose_tone_file));
+    let open_tone_file = gio::SimpleAction::new("open-tone-file", Some(glib::VariantTy::STRING));
+    let open_ui = Rc::clone(ui);
+    open_tone_file.connect_activate(move |_, parameter| {
+        if let Some(uri) = parameter.and_then(glib::Variant::get::<String>) {
+            open_ui.open_tone_file(&gio::File::for_uri(&uri));
+        }
+    });
+    ui.window.add_action(&open_tone_file);
     simple("export-presets", Box::new(Ui::prompt_export));
     simple("undo", Box::new(Ui::undo));
     presets::install_actions(ui);
@@ -341,6 +360,7 @@ impl Ui {
             cards: RefCell::new(Vec::new()),
             chain_keys: RefCell::new(Vec::new()),
             latest_toast: RefCell::new(None),
+            opened_file: RefCell::new(None),
             offer: RefCell::new(None),
             returning: Cell::new(false),
             params: RefCell::new(None),
@@ -876,6 +896,7 @@ impl Ui {
         self.close_offer_of_left_channel();
         self.withdraw_offer();
         self.show_offer();
+        self.import_opened_file();
     }
 
     fn refresh_sensitivity(&self) {
