@@ -1,3 +1,5 @@
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
 mod blocks;
 mod bridge;
 mod dialogs;
@@ -35,10 +37,12 @@ fn main() -> glib::ExitCode {
             app.quit();
         }
     });
+    #[cfg(unix)]
     close_on_signals(&app);
     app.run()
 }
 
+#[cfg(unix)]
 fn close_on_signals(app: &adw::Application) {
     for signal in [libc::SIGINT, libc::SIGTERM] {
         let app = app.downgrade();
