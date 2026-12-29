@@ -97,6 +97,8 @@ const SOUNDS_WIDTH: f64 = 300.0;
 
 const NARROW_WINDOW: f64 = 1199.0;
 
+pub(super) const SYSTEM_WINDOW_BUTTONS: bool = cfg!(target_os = "macos");
+
 pub(super) struct SoundsToggle {
     pub(super) revealer: gtk::Revealer,
     button: gtk::ToggleButton,
@@ -231,6 +233,29 @@ pub(super) fn beside_channels(
         .sync_create()
         .build();
     split
+}
+
+pub(super) fn under_system_window_buttons(
+    columns: &adw::OverlaySplitView,
+    header: &adw::HeaderBar,
+) -> gtk::Overlay {
+    let buttons = gtk::WindowControls::builder()
+        .side(gtk::PackType::Start)
+        .use_native_controls(true)
+        .valign(gtk::Align::Center)
+        .build();
+    let corner = gtk::Box::builder()
+        .halign(gtk::Align::Start)
+        .valign(gtk::Align::Start)
+        .can_target(false)
+        .build();
+    corner.append(&buttons);
+    let header_height = gtk::SizeGroup::new(gtk::SizeGroupMode::Vertical);
+    header_height.add_widget(header);
+    header_height.add_widget(&corner);
+    let overlay = gtk::Overlay::builder().child(columns).build();
+    overlay.add_overlay(&corner);
+    overlay
 }
 
 fn fixed_split(

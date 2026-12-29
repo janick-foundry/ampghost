@@ -276,7 +276,12 @@ impl Ui {
         let sound_split = layout::beside_sounds(&sounds, &stage, &sounds_toggle);
         let channel_split = layout::beside_channels(channels.root(), &sound_split, &sounds_toggle);
         let toasts = adw::ToastOverlay::new();
-        toasts.set_child(Some(&channel_split));
+        if layout::SYSTEM_WINDOW_BUTTONS {
+            let covered = layout::under_system_window_buttons(&channel_split, &header);
+            toasts.set_child(Some(&covered));
+        } else {
+            toasts.set_child(Some(&channel_split));
+        }
         let settings = layout::settings();
         let layout = Layout::load(settings.as_ref());
         let window = adw::ApplicationWindow::builder()
