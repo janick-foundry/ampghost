@@ -197,6 +197,8 @@ const PATCH_SECTIONS: [SectionSpec; 1] = [SectionSpec {
 
 const PEDAL_FX_TYPES: &str = "pedal_fx";
 
+const EQ_TYPES: &str = "eq";
+
 pub static BLOCKS: [BlockSpec; 15] = [
     look(
         block(
@@ -244,27 +246,33 @@ pub static BLOCKS: [BlockSpec; 15] = [
         Category::Amp,
     ),
     look(
-        block(
-            "eq1",
-            "EQ",
-            Some("EQ1"),
-            Some("eq1_on_off"),
-            Some("eq1_selection"),
-            None,
-            &["eq1"],
+        typed(
+            block(
+                "eq1",
+                "EQ",
+                Some("EQ1"),
+                Some("eq1_on_off"),
+                Some("eq1_selection"),
+                None,
+                &["eq1"],
+            ),
+            EQ_TYPES,
         ),
         "ampghost-eq-symbolic",
         Category::Amp,
     ),
     look(
-        block(
-            "eq2",
-            "EQ 2",
-            Some("EQ2"),
-            Some("eq2_on_off"),
-            Some("eq2_selection"),
-            None,
-            &["eq2"],
+        typed(
+            block(
+                "eq2",
+                "EQ 2",
+                Some("EQ2"),
+                Some("eq2_on_off"),
+                Some("eq2_selection"),
+                None,
+                &["eq2"],
+            ),
+            EQ_TYPES,
         ),
         "ampghost-eq-symbolic",
         Category::Amp,

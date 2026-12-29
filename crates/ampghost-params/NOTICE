@@ -39,8 +39,9 @@ Changes made to the derived data
   Live: 00 22 Gain, 00 24 Bass, 00 26 Treble, 00 28 Volume and 00 43 EQ 1 Low Gain on
   2026-10-22; 06 17 Contour Select and the Contour Shape and Freq Shift slots 0F 30/31, 0F 38/39
   and 0F 40/41 on 2026-10-26; 00 19 Booster Custom Type and 00 21 Amp Type on 2026-11-27;
-  02 08 and 04 08 Phaser Step Rate on 2026-11-29. FxFloorBoard only: the chain slots 06 00 to
-  06 13 (padding in the official map). All other entries are "bts".
+  02 08 and 04 08 Phaser Step Rate on 2026-11-29; 06 19 EQ 2 Position and 06 21 Send/Return
+  Position on 2026-12-29. FxFloorBoard only: the chain slots 06 00 to 06 13 (padding in the
+  official map). All other entries are "bts".
   ampghost-cli param-list prints every entry with its source.
 * Sixteen entries that BOSS TONE STUDIO for KATANA MkII 2.1.0 keeps hidden and fixed
   (address_map.js entries without a name) are marked "hidden" and locked to the official
@@ -115,6 +116,18 @@ Changes made to the derived data
 * High cut choice 10 of EQ 1, EQ 2, the Parametric EQ of MOD and FX, Reverb, the global EQ and
   its three slots was renamed from 6.00k to 6.30k, as BOSS TONE STUDIO for KATANA MkII 2.1.0 shows it
   on every High Cut control. The choice value is unchanged.
+* The parameters of EQ 1 and EQ 2 carry the group of their type, PEQ for Parametric EQ and GEQ for
+  GE-10, and type_to_sub has the family eq for them, because the official EQ pages show only the
+  controls of the selected type.
+* 06 22 EQ Position, 06 19 EQ 2 Position and 06 21 Send/Return Position moved from the chain block
+  to the blocks they belong to, as eq1_position, eq2_position and send_return_position, and their
+  label "Postion" was corrected. 06 19 and 06 21 were written and read back on a Katana 50 MK II on
+  2026-12-29 and are "live".
+* Two chain slot codes were renamed: 0 from CS to EQ2 and 10 from EQ2 to SOLO_EQ. On a Katana
+  50 MK II a change of EQ 2 Position moved code 0 from one side of the amp to the other
+  (2026-12-29). Code 10 stands on the side that Solo EQ Position names in all 379 backups of that
+  amp whose order the amp worked out with the current firmware. The other codes keep the
+  FxFloorBoard names.
 * data/official_ranges.json lists the official raw range of every Temporary patch byte
   (60 00 xx xx) from BOSS TONE STUDIO 2.1.0 address_map.js, as page, byte, size, min, max.
   Full patch writes normalise fixed values and reject any other value outside these ranges.

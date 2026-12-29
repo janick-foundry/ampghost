@@ -442,9 +442,9 @@ struct DeriveRequest {
 
 const PARAMS_THAT_MOVE_BLOCKS: [&str; 5] = [
     "chain_preset",
-    "chain_eq_position",
-    "chain_eq2_position",
-    "chain_loop_position",
+    "eq1_position",
+    "eq2_position",
+    "send_return_position",
     "pedal_fx_position",
 ];
 
