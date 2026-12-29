@@ -228,15 +228,9 @@ fn main_menu() -> gio::Menu {
     let amp = gio::Menu::new();
     amp.append(Some(&tr("Reload From Amp")), Some("win.reload"));
     amp.append(Some(&tr("Reconnect")), Some("win.reconnect"));
+    amp.append(Some(&tr("Back Up Amp…")), Some("win.backup-amp"));
     amp.append(Some(&tr("Clear Sound…")), Some("win.clear-sound"));
     menu.append_section(None, &amp);
-    let files = gio::Menu::new();
-    files.append(Some(&tr("Back Up Amp…")), Some("win.backup-amp"));
-    files.append(
-        Some(&tr("Export Presets (.tsl)…")),
-        Some("win.export-presets"),
-    );
-    menu.append_section(None, &files);
     let about = gio::Menu::new();
     about.append(Some(&tr("Keyboard Shortcuts")), Some("win.shortcuts"));
     about.append(Some(&tr("About AmpGhost")), Some("win.about"));
@@ -895,7 +889,7 @@ impl Ui {
         for (name, enabled) in [
             ("backup-amp", writable && !busy),
             ("import-tone", writable && !busy),
-            ("export-presets", writable && !busy && has_presets),
+            ("export-presets", writable && has_presets),
             ("search", writable && has_presets),
             ("add-presets", writable),
             ("tuner", writable),

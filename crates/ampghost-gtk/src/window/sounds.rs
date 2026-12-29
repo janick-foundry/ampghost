@@ -480,6 +480,17 @@ fn add_presets_button() -> gtk::Button {
         .build()
 }
 
+fn export_presets_button() -> gtk::Button {
+    let label = tr("Export Presets");
+    let button = gtk::Button::builder()
+        .icon_name("ampghost-upload-symbolic")
+        .tooltip_text(&label)
+        .action_name("win.export-presets")
+        .build();
+    button.update_property(&[Property::Label(&label)]);
+    button
+}
+
 fn empty_page() -> PresetPage {
     let title = gtk::Label::builder()
         .label(tr("No Presets Yet"))
@@ -517,17 +528,23 @@ fn empty_page() -> PresetPage {
 
 fn filled_page(search: &gtk::SearchEntry, scroll: &gtk::ScrolledWindow) -> PresetPage {
     let add = add_presets_button();
-    add.set_margin_start(6);
-    add.set_margin_end(6);
-    add.set_margin_top(6);
-    add.set_margin_bottom(6);
+    add.set_hexpand(true);
+    let buttons = gtk::Box::builder()
+        .spacing(6)
+        .margin_start(6)
+        .margin_end(6)
+        .margin_top(6)
+        .margin_bottom(6)
+        .build();
+    buttons.append(&add);
+    buttons.append(&export_presets_button());
     let content = gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
         .build();
     content.append(search);
     content.append(scroll);
     content.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
-    content.append(&add);
+    content.append(&buttons);
     PresetPage { content, add }
 }
 
