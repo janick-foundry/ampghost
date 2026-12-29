@@ -1,5 +1,6 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
+mod add_presets;
 mod blocks;
 mod bridge;
 mod dialogs;

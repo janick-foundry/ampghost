@@ -305,12 +305,20 @@ impl Ui {
             .default_filter(&default)
             .build();
         let ui = Rc::clone(self);
+        let opened_from = self.window.visible_dialog();
         dialog.open(
             Some(&self.window),
             gio::Cancellable::NONE,
-            move |result| match result.map(|file| file.path()) {
-                Ok(Some(path)) => ui.load_tone_file(path),
-                Ok(None) => ui.toast(&tr("Choose a local file")),
+            move |result| match result {
+                Ok(file) => {
+                    if let Some(dialog) = opened_from {
+                        dialog.close();
+                    }
+                    match file.path() {
+                        Some(path) => ui.load_tone_file(path),
+                        None => ui.toast(&tr("Choose a local file")),
+                    }
+                }
                 Err(error) => tracing::debug!(%error, "open dialog closed"),
             },
         );

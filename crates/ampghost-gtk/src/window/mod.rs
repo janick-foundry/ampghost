@@ -19,6 +19,7 @@ use futures_channel::mpsc::UnboundedReceiver;
 use futures_util::StreamExt;
 use gtk::{gio, glib};
 
+use crate::add_presets;
 use crate::blocks;
 use crate::bridge;
 use crate::dialogs;
@@ -160,6 +161,7 @@ fn install_actions(app: &adw::Application, ui: &Rc<Ui>) {
     });
     ui.window.add_action(&show_backup);
     simple("backup-amp", Box::new(Ui::choose_backup_file));
+    simple("add-presets", Box::new(|ui| ui.open_add_presets()));
     simple("import-tone", Box::new(Ui::choose_tone_file));
     simple("export-presets", Box::new(Ui::prompt_export));
     simple("undo", Box::new(Ui::undo));
@@ -230,7 +232,6 @@ fn main_menu() -> gio::Menu {
     menu.append_section(None, &amp);
     let files = gio::Menu::new();
     files.append(Some(&tr("Back Up Amp…")), Some("win.backup-amp"));
-    files.append(Some(&tr("Import Presets (.tsl)…")), Some("win.import-tone"));
     files.append(
         Some(&tr("Export Presets (.tsl)…")),
         Some("win.export-presets"),
@@ -375,6 +376,12 @@ impl Ui {
     fn open_tuner(&self) {
         if self.window.visible_dialog().is_none() {
             tuner::present(&self.window, &self.tuner_sharps);
+        }
+    }
+
+    fn open_add_presets(&self) {
+        if self.window.visible_dialog().is_none() {
+            add_presets::present(&self.window);
         }
     }
 
@@ -889,7 +896,8 @@ impl Ui {
             ("backup-amp", writable && !busy),
             ("import-tone", writable && !busy),
             ("export-presets", writable && !busy && has_presets),
-            ("search", writable),
+            ("search", writable && has_presets),
+            ("add-presets", writable),
             ("tuner", writable),
             ("enter-channel", playable),
             ("play-stored", playable),

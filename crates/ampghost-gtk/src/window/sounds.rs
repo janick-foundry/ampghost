@@ -43,7 +43,9 @@ pub(super) struct SoundColumn {
     preset_rows: PresetRows,
     viewport: gtk::Viewport,
     home_row: HomeRow,
-    empty: gtk::Label,
+    pages: gtk::Stack,
+    empty_page: PresetPage,
+    filled_page: PresetPage,
     view: RefCell<SoundView>,
     sensitive: Cell<bool>,
 }
@@ -51,6 +53,11 @@ pub(super) struct SoundColumn {
 type PresetRows = Rc<RefCell<Vec<PresetRow>>>;
 
 pub(super) type HomeRow = Rc<RefCell<gtk::ListBoxRow>>;
+
+struct PresetPage {
+    content: gtk::Box,
+    add: gtk::Button,
+}
 
 struct PresetRow {
     entry: PresetEntry,
@@ -83,15 +90,15 @@ impl SoundColumn {
         temp_list.connect_row_activated(|list, _| activate(list, "win.play-temp", None));
 
         let preset_rows = PresetRows::default();
-        let empty = gtk::Label::builder()
-            .label(tr("No presets yet"))
+        let no_match = gtk::Label::builder()
+            .label(tr("No matching presets"))
             .valign(gtk::Align::Start)
             .margin_top(24)
             .css_classes(["dim-label"])
             .build();
         let presets_heading = heading(&tr("Local Presets"));
         let presets = preset_list(&presets_heading, &preset_rows);
-        presets.set_placeholder(Some(&empty));
+        presets.set_placeholder(Some(&no_match));
         let search = gtk::SearchEntry::builder()
             .placeholder_text(tr("Search Presets"))
             .margin_start(6)
@@ -114,6 +121,13 @@ impl SoundColumn {
             .build();
         link_focus(&stored_list, &temp_list);
         link_focus(&temp_list, &presets);
+        let empty_page = empty_page();
+        let filled_page = filled_page(&search, &scroll);
+        link_button(&temp_list, &empty_page.add);
+        link_button(&presets, &filled_page.add);
+        let pages = gtk::Stack::builder().vexpand(true).build();
+        pages.add_child(&empty_page.content);
+        pages.add_child(&filled_page.content);
 
         let content = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
@@ -125,8 +139,7 @@ impl SoundColumn {
         content.append(&temp_list);
         content.append(&section_separator());
         content.append(&presets_heading);
-        content.append(&search);
-        content.append(&scroll);
+        content.append(&pages);
 
         let toggle = gtk::ToggleButton::builder()
             .icon_name("sidebar-show-symbolic")
@@ -152,7 +165,9 @@ impl SoundColumn {
             preset_rows,
             viewport,
             home_row,
-            empty,
+            pages,
+            empty_page,
+            filled_page,
             view: RefCell::default(),
             sensitive: Cell::new(true),
         }
@@ -176,6 +191,15 @@ impl SoundColumn {
         {
             return;
         }
+        let page = if presets.is_empty() {
+            &self.empty_page
+        } else {
+            &self.filled_page
+        };
+        let takes_focus = self
+            .pages
+            .visible_child()
+            .is_some_and(|shown| shown != page.content && holds_focus(&shown));
         let shown = self.preset_rows.take();
         let focused = shown.iter().position(|row| row.sound.has_focus());
         let mut gone: BTreeMap<String, SoundRow> = shown
@@ -197,11 +221,6 @@ impl SoundColumn {
                 }
             })
             .collect();
-        self.empty.set_text(&if rows.is_empty() {
-            tr("No presets yet")
-        } else {
-            tr("No matching presets")
-        });
         show_matching(&rows, &self.search.text());
         if let Some(index) = focused
             && gone.values().any(SoundRow::has_focus)
@@ -217,6 +236,13 @@ impl SoundColumn {
         *self.preset_rows.borrow_mut() = rows;
         self.presets.invalidate_sort();
         self.refresh_rows();
+        self.pages.set_visible_child(&page.content);
+        if presets.is_empty() {
+            self.search.set_text("");
+        }
+        if takes_focus {
+            page.add.grab_focus();
+        }
     }
 
     pub(super) fn show(&self, view: &SoundView) {
@@ -431,11 +457,78 @@ impl SoundRow {
     }
 
     fn has_focus(&self) -> bool {
-        self.row
-            .root()
-            .and_then(|root| root.focus())
-            .is_some_and(|focus| focus == self.row || focus.is_ancestor(&self.row))
+        holds_focus(&self.row)
     }
+}
+
+fn holds_focus(widget: &impl IsA<gtk::Widget>) -> bool {
+    let widget = widget.upcast_ref();
+    widget
+        .root()
+        .and_then(|root| root.focus())
+        .is_some_and(|focus| focus == *widget || focus.is_ancestor(widget))
+}
+
+fn add_presets_button() -> gtk::Button {
+    let content = adw::ButtonContent::builder()
+        .icon_name("list-add-symbolic")
+        .label(tr("Add Presets"))
+        .build();
+    gtk::Button::builder()
+        .child(&content)
+        .action_name("win.add-presets")
+        .build()
+}
+
+fn empty_page() -> PresetPage {
+    let title = gtk::Label::builder()
+        .label(tr("No Presets Yet"))
+        .wrap(true)
+        .justify(gtk::Justification::Center)
+        .css_classes(["heading"])
+        .build();
+    let hint = gtk::Label::builder()
+        .label(tr(
+            "Get tones from the web, import a file or save your own sound",
+        ))
+        .wrap(true)
+        .justify(gtk::Justification::Center)
+        .css_classes(["caption", "dim-label"])
+        .build();
+    let add = add_presets_button();
+    add.set_halign(gtk::Align::Center);
+    add.set_margin_top(6);
+    add.add_css_class("pill");
+    add.add_css_class("suggested-action");
+    let content = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .valign(gtk::Align::Center)
+        .spacing(6)
+        .margin_start(12)
+        .margin_end(12)
+        .margin_top(6)
+        .margin_bottom(6)
+        .build();
+    content.append(&title);
+    content.append(&hint);
+    content.append(&add);
+    PresetPage { content, add }
+}
+
+fn filled_page(search: &gtk::SearchEntry, scroll: &gtk::ScrolledWindow) -> PresetPage {
+    let add = add_presets_button();
+    add.set_margin_start(6);
+    add.set_margin_end(6);
+    add.set_margin_top(6);
+    add.set_margin_bottom(6);
+    let content = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .build();
+    content.append(search);
+    content.append(scroll);
+    content.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+    content.append(&add);
+    PresetPage { content, add }
 }
 
 fn heading(text: &str) -> gtk::Label {
@@ -537,6 +630,30 @@ fn link_focus(upper: &gtk::ListBox, lower: &gtk::ListBox) {
         Some(list) if direction == gtk::DirectionType::Up => focus_row(visible_rows(&list).last()),
         _ => glib::Propagation::Proceed,
     });
+}
+
+fn link_button(list: &gtk::ListBox, button: &gtk::Button) {
+    let below = button.downgrade();
+    list.connect_keynav_failed(move |_, direction| match below.upgrade() {
+        Some(button)
+            if direction == gtk::DirectionType::Down
+                && button.is_mapped()
+                && button.grab_focus() =>
+        {
+            glib::Propagation::Stop
+        }
+        _ => glib::Propagation::Proceed,
+    });
+    let above = list.downgrade();
+    let go_up = gtk::CallbackAction::new(move |_, _| {
+        focus_row(above.upgrade().and_then(|list| visible_rows(&list).last()))
+    });
+    let keys = gtk::ShortcutController::new();
+    keys.add_shortcut(gtk::Shortcut::new(
+        gtk::ShortcutTrigger::parse_string("Up|KP_Up"),
+        Some(go_up),
+    ));
+    button.add_controller(keys);
 }
 
 fn visible_rows(list: &gtk::ListBox) -> impl Iterator<Item = gtk::ListBoxRow> {
