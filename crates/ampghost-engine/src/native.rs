@@ -77,11 +77,21 @@ pub fn default_data_dir() -> Option<PathBuf> {
 }
 
 #[cfg(not(windows))]
-pub fn default_data_dir() -> Option<PathBuf> {
-    let home = env::var_os("HOME")
+fn home_dir() -> Option<PathBuf> {
+    env::var_os("HOME")
         .filter(|home| !home.is_empty())
         .map(PathBuf::from)
-        .or_else(env::home_dir)?;
+        .or_else(env::home_dir)
+}
+
+#[cfg(target_os = "macos")]
+pub fn default_data_dir() -> Option<PathBuf> {
+    home_dir().map(|home| home.join("Library/Application Support").join(APP_ID))
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+pub fn default_data_dir() -> Option<PathBuf> {
+    let home = home_dir()?;
     let base = env::var_os("XDG_DATA_HOME")
         .map(PathBuf::from)
         .filter(|path| path.is_absolute())
