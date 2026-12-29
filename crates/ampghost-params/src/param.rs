@@ -209,7 +209,8 @@ impl Param {
                 let span = f64::from(raw_max.saturating_sub(*raw_min)).max(1.0);
                 let shown = disp_min
                     + f64::from(value.saturating_sub(*raw_min)) * (disp_max - disp_min) / span;
-                let decimals = usize::from(disp_min.fract() != 0.0 || disp_max.fract() != 0.0);
+                let step = (disp_max - disp_min) / span;
+                let decimals = usize::from(disp_min.fract() != 0.0 || step.fract() != 0.0);
                 format!(
                     "{shown:.decimals$}{}{unit}",
                     if unit.is_empty() { "" } else { " " }

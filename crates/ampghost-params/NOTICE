@@ -110,6 +110,9 @@ Changes made to the derived data
   0F 08 Tip and 0F 09 Ring, both "bts", with the choices CH 1/2, Bank A/B and Solo On/Off.
   The official menu lists the choices without their numbers; the table takes them as 0 to 2
   in menu order. The table now has 782 parameters.
+* High cut choice 10 of EQ 1, EQ 2, the Parametric EQ of MOD and FX, Reverb, the global EQ and
+  its three slots was renamed from 6.00k to 6.30k, as BOSS TONE STUDIO for KATANA MkII 2.1.0 shows it
+  on every High Cut control. The choice value is unchanged.
 * data/official_ranges.json lists the official raw range of every Temporary patch byte
   (60 00 xx xx) from BOSS TONE STUDIO 2.1.0 address_map.js, as page, byte, size, min, max.
   Full patch writes normalise fixed values and reject any other value outside these ranges.
