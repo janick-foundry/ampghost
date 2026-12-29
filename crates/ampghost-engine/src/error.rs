@@ -89,7 +89,7 @@ impl EngineError {
     }
 }
 
-fn describe(mismatches: &[ByteMismatch]) -> String {
+pub(crate) fn describe(mismatches: &[ByteMismatch]) -> String {
     let mut text = mismatches
         .iter()
         .take(16)

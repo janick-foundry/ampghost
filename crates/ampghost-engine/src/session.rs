@@ -4,13 +4,13 @@ use std::time::{Duration, Instant};
 use ampghost_midi::MidiTransport;
 use ampghost_protocol::{
     Address, Channel, DeviceProfile, Dt1, IDENTITY_REQUEST, Identity, Incoming, PatchAssembler,
-    PatchImage, PatchOffset, ProgramChangeMap, ProtocolError, Rq1, TapTempo, parse_current_channel,
-    profile_for, program_change, verify,
+    PatchImage, PatchOffset, ProgramChangeMap, ProtocolError, Rq1, TapTempo, VerifyReport,
+    VerifyRules, parse_current_channel, profile_for, program_change, verify,
 };
 
 use crate::clock::Clock;
 use crate::command::{AmpSwitch, DeviceInfo, Event, Stage, SwitchOutcome, WriteOutcome};
-use crate::error::EngineError;
+use crate::error::{EngineError, describe};
 use crate::timings::Timings;
 
 pub(crate) struct Session {
@@ -756,7 +756,7 @@ impl Session {
         self.drain(self.timings.settle)?;
         sink(Event::Progress(Stage::Verifying { attempt: 1 }));
         let actual = self.read_temp(channel)?;
-        let report = verify(target, &actual, &rules);
+        let report = verify_written(target, &actual, &rules, offsets);
         if report.is_ok() {
             return Ok(WriteOutcome {
                 attempts: 1,
@@ -798,9 +798,9 @@ impl Session {
         self.drain(self.timings.settle)?;
         sink(Event::Progress(Stage::Verifying { attempt: 2 }));
         let actual = self.read_temp(channel)?;
-        let report = verify(target, &actual, &profile.verify_rules);
+        let report = verify_written(target, &actual, &profile.verify_rules, offsets);
         if report.is_ok() {
-            if !verify(target, &actual, &rules).is_ok() {
+            if sends_chain && !verify(target, &actual, &rules).is_ok() {
                 tracing::warn!("the amp keeps its own order of the blocks");
             }
             Ok(WriteOutcome {
@@ -935,6 +935,30 @@ impl Session {
         outcome.reloaded = true;
         Ok(outcome)
     }
+}
+
+fn verify_written(
+    target: &PatchImage,
+    actual: &PatchImage,
+    rules: &VerifyRules,
+    written: Option<&[PatchOffset]>,
+) -> VerifyReport {
+    let mut report = verify(target, actual, rules);
+    if let Some(written) = written {
+        let (missed, changed_elsewhere): (Vec<_>, Vec<_>) = report
+            .mismatches
+            .into_iter()
+            .partition(|mismatch| written.contains(&mismatch.offset));
+        if !changed_elsewhere.is_empty() {
+            tracing::info!(
+                bytes = changed_elsewhere.len(),
+                differing = %describe(&changed_elsewhere),
+                "the amp changed other values during the edit"
+            );
+        }
+        report.mismatches = missed;
+    }
+    report
 }
 
 fn read_can_retry(error: &EngineError) -> bool {
