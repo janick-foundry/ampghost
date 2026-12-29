@@ -270,10 +270,11 @@ impl Ui {
     }
 
     pub(super) fn refresh_params(self: &Rc<Self>) {
-        let model = self.model.borrow();
-        let Some(image) = model.image.as_ref() else {
+        let Some(image) = self.image_with_unsent_edits() else {
             return;
         };
+        let image = &image;
+        let model = self.model.borrow();
         let Some(spec) = blocks::spec(model.selected) else {
             return;
         };

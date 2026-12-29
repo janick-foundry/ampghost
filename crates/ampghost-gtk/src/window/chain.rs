@@ -310,10 +310,11 @@ impl Ui {
     }
 
     pub(super) fn refresh_chain(self: &Rc<Self>) {
-        let model = self.model.borrow();
-        let Some(image) = model.image.as_ref() else {
+        let Some(image) = self.image_with_unsent_edits() else {
             return;
         };
+        let image = &image;
+        let model = self.model.borrow();
         let order: Vec<&'static BlockSpec> = blocks::chain_order(self.table, image)
             .into_iter()
             .chain(blocks::extras())
