@@ -8,6 +8,8 @@ use gtk::{glib, pango};
 
 use crate::i18n::tr;
 
+use super::layout::SYSTEM_WINDOW_BUTTONS;
+
 const LIT_CLASS: &str = "lit";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -158,14 +160,18 @@ impl ChannelRow {
 
 fn narrow_header(title: &str) -> adw::HeaderBar {
     let title = adw::WindowTitle::new(title, "");
+    let header = adw::HeaderBar::builder()
+        .show_start_title_buttons(false)
+        .title_widget(&title)
+        .build();
+    if SYSTEM_WINDOW_BUTTONS {
+        title.set_visible(false);
+        return header;
+    }
     let window_buttons = gtk::WindowControls::new(gtk::PackType::Start);
     window_buttons
         .bind_property("empty", &title, "visible")
         .sync_create()
-        .build();
-    let header = adw::HeaderBar::builder()
-        .show_start_title_buttons(false)
-        .title_widget(&title)
         .build();
     header.pack_start(&window_buttons);
     header

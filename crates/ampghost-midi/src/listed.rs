@@ -14,14 +14,23 @@ struct OpenPort {
     gone: Weak<AtomicBool>,
 }
 
-#[derive(Debug, Default)]
 pub struct MidirBackend {
     open: Mutex<Vec<OpenPort>>,
+    _port_updates: Option<MidiInput>,
+}
+
+impl Default for MidirBackend {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl MidirBackend {
     pub fn new() -> Self {
-        Self::default()
+        Self {
+            open: Mutex::default(),
+            _port_updates: subscribe_to_port_updates(),
+        }
     }
 
     fn mark_gone(&self, present: &BTreeSet<String>) {
@@ -35,6 +44,16 @@ impl MidirBackend {
             }
             true
         });
+    }
+}
+
+fn subscribe_to_port_updates() -> Option<MidiInput> {
+    match MidiInput::new(CLIENT_NAME) {
+        Ok(client) => Some(client),
+        Err(error) => {
+            tracing::warn!(%error, "no updates of the MIDI port list");
+            None
+        }
     }
 }
 
