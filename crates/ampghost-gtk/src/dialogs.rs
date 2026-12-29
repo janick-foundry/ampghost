@@ -9,6 +9,7 @@ use ampghost_protocol::{PATCH_NAME_LEN, is_patch_name_char, validate_patch_name}
 use crate::files::ToneFile;
 use crate::i18n::{tr, trf};
 use crate::library::{first_line, shown_name};
+use crate::shortcuts::command;
 
 const LUCIDE_LICENSE: &str = include_str!("../data/icons/LICENSE-lucide");
 const ADWAITA_LICENSE: &str = include_str!("../data/icons/LICENSE-adwaita");
@@ -725,40 +726,40 @@ fn export_rows(presets: &[PresetEntry]) -> (gtk::ScrolledWindow, ExportChecks) {
 }
 
 pub fn shortcuts(parent: &impl IsA<gtk::Widget>) {
-    let groups: [(String, Vec<(String, &str)>); 4] = [
+    let groups: [(String, Vec<(String, String)>); 4] = [
         (
             tr("General"),
             vec![
-                (tr("Keyboard Shortcuts"), "<Control>question"),
-                (tr("Close Window"), "<Control>w"),
-                (tr("Quit"), "<Control>q"),
+                (tr("Keyboard Shortcuts"), command("question")),
+                (tr("Close Window"), command("w")),
+                (tr("Quit"), command("q")),
             ],
         ),
         (
             tr("Amp"),
             vec![
-                (tr("Reload From Amp"), "<Control>r"),
-                (tr("Save to Channel"), "<Control>s"),
-                (tr("Tuner"), "<Control>t"),
+                (tr("Reload From Amp"), command("r")),
+                (tr("Save to Channel"), command("s")),
+                (tr("Tuner"), command("t")),
             ],
         ),
         (
             tr("Presets"),
             vec![
-                (tr("Save as New Preset"), "<Control><Shift>s"),
-                (tr("Search Presets"), "<Control>f"),
+                (tr("Save as New Preset"), command("<Shift>s")),
+                (tr("Search Presets"), command("f")),
             ],
         ),
         (
             tr("Signal Chain"),
-            vec![(tr("Select Focused Block"), "Return space")],
+            vec![(tr("Select Focused Block"), "Return space".to_owned())],
         ),
     ];
     let dialog = adw::ShortcutsDialog::new();
     for (title, items) in groups {
         let section = adw::ShortcutsSection::new(Some(&title));
         for (label, accelerator) in items {
-            section.add(adw::ShortcutsItem::new(&label, accelerator));
+            section.add(adw::ShortcutsItem::new(&label, &accelerator));
         }
         dialog.add(section);
     }

@@ -21,6 +21,8 @@ use super::Ui;
 use super::model::{Cleared, Playing, Trial};
 use super::undo::Undo;
 
+const SAVE_PANEL_ADDS_ENDING: bool = cfg!(target_os = "macos");
+
 struct BatchItem {
     position: usize,
     image: PatchImage,
@@ -207,11 +209,16 @@ impl Ui {
     pub(super) fn save_dialog(
         self: &Rc<Self>,
         title: &str,
-        initial: &str,
-        filter: (&str, &str),
+        name: &str,
+        (kind, ending): (&str, &str),
         on_path: impl FnOnce(&Rc<Self>, PathBuf) + 'static,
     ) {
-        let (filters, default) = Self::file_filter(filter.0, filter.1);
+        let (filters, default) = Self::file_filter(kind, ending);
+        let initial = if SAVE_PANEL_ADDS_ENDING {
+            name.to_owned()
+        } else {
+            format!("{name}.{ending}")
+        };
         let dialog = gtk::FileDialog::builder()
             .title(title)
             .modal(true)
@@ -255,7 +262,7 @@ impl Ui {
             .map_or_else(|_| "now".to_owned(), |text| text.to_string());
         self.save_dialog(
             &tr("Back Up Amp"),
-            &format!("katana-backup-{stamp}.alb"),
+            &format!("katana-backup-{stamp}"),
             (&tr("BOSS TONE STUDIO backup (.alb)"), "alb"),
             |ui, path| {
                 if !ui.can_write() || ui.is_busy() {
@@ -585,10 +592,9 @@ impl Ui {
             &presets,
             TSL_MAX_PATCHES,
             move |keys, name| {
-                let initial = format!("{}.tsl", name.replace(['/', '\\'], "-"));
                 ui.save_dialog(
                     &tr("Export Presets"),
-                    &initial,
+                    &name.replace(['/', '\\'], "-"),
                     (&tr("BOSS TONE STUDIO liveset (.tsl)"), "tsl"),
                     move |ui, path| {
                         if !ui.library_ready() {

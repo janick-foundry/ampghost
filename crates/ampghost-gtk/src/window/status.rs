@@ -10,6 +10,7 @@ use crate::i18n::{tr, trf};
 use crate::jobs::Job;
 
 use super::channels::readable_name;
+use super::layout::SYSTEM_WINDOW_BUTTONS;
 use super::model::Playing;
 use super::{Ui, main_menu};
 
@@ -19,8 +20,10 @@ pub(super) type Header = (adw::HeaderBar, adw::WindowTitle, gtk::Label, gtk::Box
 
 pub(super) fn build_header(sounds_toggle: &gtk::Revealer) -> Header {
     let title = adw::WindowTitle::new(&tr("AmpGhost"), "");
-    let header = adw::HeaderBar::new();
-    header.set_title_widget(Some(&title));
+    let header = adw::HeaderBar::builder()
+        .show_start_title_buttons(!SYSTEM_WINDOW_BUTTONS)
+        .title_widget(&title)
+        .build();
     header.pack_start(sounds_toggle);
     let menu_button = gtk::MenuButton::builder()
         .icon_name("open-menu-symbolic")

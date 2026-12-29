@@ -26,6 +26,7 @@ use crate::i18n::{tr, trf};
 use crate::jobs::{Job, Jobs};
 use crate::params_view::ParamsView;
 use crate::report;
+use crate::shortcuts::command;
 use crate::tuner;
 
 mod chain;
@@ -207,14 +208,14 @@ fn install_actions(app: &adw::Application, ui: &Rc<Ui>) {
 }
 
 fn install_shortcuts(app: &adw::Application) {
-    app.set_accels_for_action("win.reload", &["<Control>r"]);
-    app.set_accels_for_action("win.save-to-channel", &["<Control>s"]);
-    app.set_accels_for_action("win.save-preset", &["<Control><Shift>s"]);
-    app.set_accels_for_action("win.search", &["<Control>f"]);
-    app.set_accels_for_action("win.tuner", &["<Control>t"]);
-    app.set_accels_for_action("app.quit", &["<Control>q"]);
-    app.set_accels_for_action("window.close", &["<Control>w"]);
-    app.set_accels_for_action("win.shortcuts", &["<Control>question"]);
+    app.set_accels_for_action("win.reload", &[&command("r")]);
+    app.set_accels_for_action("win.save-to-channel", &[&command("s")]);
+    app.set_accels_for_action("win.save-preset", &[&command("<Shift>s")]);
+    app.set_accels_for_action("win.search", &[&command("f")]);
+    app.set_accels_for_action("win.tuner", &[&command("t")]);
+    app.set_accels_for_action("app.quit", &[&command("q")]);
+    app.set_accels_for_action("window.close", &[&command("w")]);
+    app.set_accels_for_action("win.shortcuts", &[&command("question")]);
 }
 
 fn main_menu() -> gio::Menu {
@@ -275,7 +276,12 @@ impl Ui {
         let sound_split = layout::beside_sounds(&sounds, &stage, &sounds_toggle);
         let channel_split = layout::beside_channels(channels.root(), &sound_split, &sounds_toggle);
         let toasts = adw::ToastOverlay::new();
-        toasts.set_child(Some(&channel_split));
+        if layout::SYSTEM_WINDOW_BUTTONS {
+            let covered = layout::under_system_window_buttons(&channel_split, &header);
+            toasts.set_child(Some(&covered));
+        } else {
+            toasts.set_child(Some(&channel_split));
+        }
         let settings = layout::settings();
         let layout = Layout::load(settings.as_ref());
         let window = adw::ApplicationWindow::builder()
@@ -447,8 +453,8 @@ impl Ui {
     }
 
     fn announce(&self, text: &str) {
-        if cfg!(windows) {
-            tracing::debug!(text, "GTK cannot announce to screen readers on Windows");
+        if cfg!(not(target_os = "linux")) {
+            tracing::debug!(text, "GTK cannot announce to screen readers on this system");
             return;
         }
         self.window

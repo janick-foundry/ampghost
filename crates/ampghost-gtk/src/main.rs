@@ -9,6 +9,7 @@ mod jobs;
 mod library;
 mod params_view;
 mod report;
+mod shortcuts;
 mod tuner;
 mod window;
 

@@ -12,6 +12,7 @@ use crate::i18n::{tr, trf};
 use crate::library::shown_name;
 
 use super::channels::{activate, readable_name, set_lit};
+use super::layout::SYSTEM_WINDOW_BUTTONS;
 use super::model::Playing;
 
 const NOTE_LINES: i32 = 2;
@@ -131,9 +132,11 @@ impl SoundColumn {
             .icon_name("sidebar-show-symbolic")
             .tooltip_text(tr("Hide Sounds"))
             .build();
-        let header = adw::HeaderBar::new();
+        let header = adw::HeaderBar::builder()
+            .show_start_title_buttons(!SYSTEM_WINDOW_BUTTONS)
+            .title_widget(&adw::WindowTitle::new(&tr("Sounds"), ""))
+            .build();
         header.pack_start(&toggle);
-        header.set_title_widget(Some(&adw::WindowTitle::new(&tr("Sounds"), "")));
         let root = adw::ToolbarView::new();
         root.add_top_bar(&header);
         root.set_content(Some(&content));
