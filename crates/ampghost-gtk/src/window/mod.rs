@@ -447,8 +447,8 @@ impl Ui {
     }
 
     fn announce(&self, text: &str) {
-        if cfg!(windows) {
-            tracing::debug!(text, "GTK cannot announce to screen readers on Windows");
+        if cfg!(not(target_os = "linux")) {
+            tracing::debug!(text, "GTK cannot announce to screen readers on this system");
             return;
         }
         self.window

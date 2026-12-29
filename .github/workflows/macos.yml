@@ -1,0 +1,30 @@
+name: macOS
+
+on:
+  push:
+    branches: [macos-support]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  app:
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build the application
+        run: build-aux/macos/build.sh
+      - name: Start it without Homebrew
+        run: build-aux/macos/smoke-test.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: ampghost-macos
+          path: |
+            target/macos-build/AmpGhost.zip
+            target/macos-build/smoke-test
+          if-no-files-found: warn
