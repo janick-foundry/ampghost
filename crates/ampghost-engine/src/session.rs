@@ -766,7 +766,10 @@ impl Session {
             %differing,
             "verify mismatch, writing once more"
         );
-        let rewritten = offsets.map_or_else(|| report.mismatch_offsets(), <[PatchOffset]>::to_vec);
+        let rewritten = match offsets {
+            Some(offsets) => offsets.to_vec(),
+            None => ampghost_params::whole_value_offsets(&report.mismatch_offsets())?,
+        };
         let retry = profile.partial_write_plan(target, &rewritten)?;
         packets += retry.len();
         sink(Event::Progress(Stage::Rewriting {

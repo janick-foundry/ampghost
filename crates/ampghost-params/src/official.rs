@@ -52,6 +52,17 @@ pub fn official_ranges() -> Result<&'static [OfficialRange], ParamsError> {
     }
 }
 
+pub fn whole_value_offsets(offsets: &[PatchOffset]) -> Result<Vec<PatchOffset>, ParamsError> {
+    let mut whole = offsets.to_vec();
+    for range in official_ranges()? {
+        let span = (0..u32::from(range.bytes)).map(|distance| range.offset.plus(distance));
+        if span.clone().any(|offset| offsets.contains(&offset)) {
+            whole.extend(span);
+        }
+    }
+    Ok(whole)
+}
+
 fn read(image: &PatchImage, range: &OfficialRange) -> Option<u16> {
     let first = u16::from(image.get(range.offset)?);
     if range.bytes == 1 {
