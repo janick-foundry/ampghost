@@ -7,7 +7,7 @@ use ampghost_midi::{MidiBackend, PortInfo, PortWatch, katana_candidates};
 use ampghost_params::{ParamTable, ParamsError};
 use ampghost_protocol::{
     Channel, DeviceProfile, Dt1, LinkedType, PATCH_NAME, PROFILES, PatchImage, PatchOffset,
-    ProtocolError, verify,
+    ProtocolError, VerifyRules, verify,
 };
 use ampghost_store::{
     FullBackup, LiveSetPatch, NamedBlock, PRESET_VERSION, Preset, PresetStorage, StoreError,
@@ -491,13 +491,10 @@ impl Engine {
         let session = self.session()?;
         let profile = session.profile()?;
         let chain_start = profile.write_order.effect_chain.start().linear();
-        let pattern_at = profile.chain_pattern.linear();
         let current = session.read_temp(channel)?;
         let target = profile.with_chain_pattern(&current, pattern)?;
-        let previous = profile
-            .chain_pattern_of(&current)
-            .ok_or(ProtocolError::OutsideLayout(pattern_at))?;
-        if previous == pattern {
+        let previous = profile.playing_pattern(&current);
+        if previous == Some(pattern) {
             return Ok(ChainOutcome {
                 previous,
                 requested: pattern,
@@ -510,21 +507,20 @@ impl Engine {
                 image: current,
             });
         }
-        tracing::info!(from = previous, to = pattern, "writing chain pattern");
-        let (packets, image) = session.write_chain(&target, channel, sink)?;
-        let actual = profile
-            .chain_pattern_of(&image)
-            .ok_or(ProtocolError::OutsideLayout(pattern_at))?;
+        tracing::info!(from = ?previous, to = pattern, "writing chain pattern");
+        let (packets, image) = session.write_chain(&current, pattern, channel, sink)?;
+        let actual = profile.playing_pattern(&image);
         let order = profile
             .chain_order(&image)
             .ok_or(ProtocolError::OutsideLayout(chain_start))?;
         let report = verify(&target, &image, &profile.verify_rules);
-        if actual == pattern {
+        if actual == Some(pattern) {
             tracing::info!(packets, order = %hex(&order), "chain pattern verified");
         } else {
             tracing::warn!(
                 requested = pattern,
-                actual,
+                ?actual,
+                order = %hex(&order),
                 "amp did not keep the chain pattern"
             );
         }
@@ -1068,6 +1064,20 @@ impl Engine {
         tracing::warn!(%channel, bytes = against_new.mismatches.len(), %differing, "channel differs from the saved sound");
         if verify(previous, &stored, &profile.store_compare).is_ok() {
             return Ok(StoredCheck::Unchanged);
+        }
+        let any_order = VerifyRules {
+            amp_derived: profile.verify_rules.amp_derived,
+            ..profile.store_compare
+        };
+        let order_of_the_amp = self
+            .session()?
+            .known_temp()
+            .and_then(|temp| profile.chain_order(&temp));
+        if verify(&pending.intended, &stored, &any_order).is_ok()
+            && order_of_the_amp == profile.chain_order(&stored)
+        {
+            tracing::warn!(%channel, "the amp stored its own order of the blocks");
+            return Ok(StoredCheck::Saved);
         }
         Ok(StoredCheck::Unclear {
             bytes: against_new.mismatches.len(),

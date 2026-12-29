@@ -159,9 +159,9 @@ pub struct WriteOutcome {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChainOutcome {
-    pub previous: u8,
+    pub previous: Option<u8>,
     pub requested: u8,
-    pub actual: u8,
+    pub actual: Option<u8>,
     pub order: Vec<u8>,
     pub packets: usize,
     pub report: VerifyReport,
@@ -170,7 +170,7 @@ pub struct ChainOutcome {
 
 impl ChainOutcome {
     pub fn is_normalised(&self) -> bool {
-        self.actual != self.requested
+        self.actual != Some(self.requested)
     }
 }
 

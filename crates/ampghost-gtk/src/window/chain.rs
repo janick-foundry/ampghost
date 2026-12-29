@@ -171,8 +171,14 @@ impl Ui {
 
     pub(super) fn current_pattern(&self) -> Option<u8> {
         let profile = self.profile()?;
+        let chosen_on_its_way = self.chain_write_queued();
         let model = self.model.borrow();
-        profile.chain_pattern_of(model.image.as_ref()?)
+        let image = model.image.as_ref()?;
+        if chosen_on_its_way {
+            profile.chain_pattern_of(image)
+        } else {
+            profile.playing_pattern(image)
+        }
     }
 
     pub(super) fn chain_write_queued(&self) -> bool {
@@ -189,7 +195,7 @@ impl Ui {
         let previous = outcome.previous;
         tracing::info!(
             requested = outcome.requested,
-            actual = outcome.actual,
+            actual = ?outcome.actual,
             order = %hex(&outcome.order),
             normalised,
             "chain pattern written"
@@ -207,14 +213,10 @@ impl Ui {
         };
         self.announce(&title);
         let channel = self.model.borrow().channel;
-        match channel.filter(|_| !undo) {
-            Some(channel) => self.offer_undo(
-                &title,
-                Undo::Chain {
-                    channel,
-                    pattern: previous,
-                },
-            ),
+        match channel.filter(|_| !undo).zip(previous) {
+            Some((channel, pattern)) => {
+                self.offer_undo(&title, Undo::Chain { channel, pattern });
+            }
             None if normalised => self.toast(&title),
             None => {}
         }
@@ -270,13 +272,24 @@ impl Ui {
         self.refresh_all();
     }
 
+    fn unlisted_order(&self) -> Option<Vec<u8>> {
+        if self.current_pattern().is_some() {
+            return None;
+        }
+        self.profile()?
+            .movable_order(self.model.borrow().image.as_ref()?)
+    }
+
     fn fill_chain_picker(&self) {
         let patterns = self
             .profile()
             .map_or(&[][..], |profile| profile.chain_patterns);
+        let unlisted = self.unlisted_order();
         let labels = patterns
             .iter()
-            .map(|pattern| blocks::pattern_label(self.table, pattern))
+            .map(<[u8; 5]>::as_slice)
+            .chain(unlisted.as_deref())
+            .map(|order| blocks::pattern_label(self.table, order))
             .collect::<Vec<_>>();
         let shown = self
             .chain_picker
@@ -298,15 +311,17 @@ impl Ui {
     pub(super) fn refresh_chain_picker(&self) {
         let previous = self.updating.replace(true);
         self.fill_chain_picker();
-        let selected = self
-            .current_pattern()
-            .map_or(gtk::INVALID_LIST_POSITION, u32::from);
+        let last = self
+            .chain_picker
+            .model()
+            .map_or(0, |orders| orders.n_items())
+            .saturating_sub(1);
+        let selected = self.current_pattern().map_or(last, u32::from);
         if self.chain_picker.selected() != selected {
             self.chain_picker.set_selected(selected);
         }
         self.updating.set(previous);
-        self.chain_picker
-            .set_sensitive(self.chain_editable() && self.current_pattern().is_some());
+        self.chain_picker.set_sensitive(self.chain_editable());
     }
 
     pub(super) fn refresh_chain(self: &Rc<Self>) {

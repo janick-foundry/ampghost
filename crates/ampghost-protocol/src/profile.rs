@@ -161,14 +161,8 @@ impl DeviceProfile {
         image: &PatchImage,
         offsets: &[PatchOffset],
     ) -> Result<Vec<Dt1>, ProtocolError> {
-        let span = self.write_order.effect_chain;
-        let offsets = offsets
-            .iter()
-            .copied()
-            .filter(|offset| !span.contains(*offset))
-            .collect::<Vec<_>>();
         let packets =
-            plan_partial_write(image, self.format.temp_patch, &offsets, &self.write_order)?;
+            plan_partial_write(image, self.format.temp_patch, offsets, &self.write_order)?;
         self.checked(packets)
     }
 
@@ -184,6 +178,31 @@ impl DeviceProfile {
         image
             .get(self.chain_pattern)
             .filter(|&pattern| usize::from(pattern) < self.chain_patterns.len())
+    }
+
+    pub fn movable_order(&self, image: &PatchImage) -> Option<Vec<u8>> {
+        let movable = self.chain_patterns.first()?;
+        let mut order = self.chain_order(image)?;
+        order.retain(|block| movable.contains(block));
+        Some(order)
+    }
+
+    pub fn playing_pattern(&self, image: &PatchImage) -> Option<u8> {
+        let placed = self.movable_order(image)?;
+        self.chain_patterns
+            .iter()
+            .position(|pattern| pattern.as_slice() == placed.as_slice())
+            .and_then(|index| u8::try_from(index).ok())
+    }
+
+    pub fn has_complete_chain(&self, image: &PatchImage) -> bool {
+        self.chain_order(image).is_some_and(|mut order| {
+            order.sort_unstable();
+            order
+                .iter()
+                .enumerate()
+                .all(|(position, &block)| usize::from(block) == position)
+        })
     }
 
     pub fn with_chain_pattern(
@@ -202,15 +221,20 @@ impl DeviceProfile {
         Ok(target)
     }
 
-    pub fn chain_write_plan(&self, image: &PatchImage) -> Result<Vec<Dt1>, ProtocolError> {
-        let pattern = self
-            .chain_pattern_of(image)
-            .ok_or(ProtocolError::OutsideLayout(self.chain_pattern.linear()))?;
-        let packet = Dt1::new(
-            self.chain_pattern.address(self.format.temp_patch)?,
-            [pattern],
-        )?;
-        self.checked(vec![packet])
+    pub fn chain_write_plan(
+        &self,
+        current: &PatchImage,
+        pattern: u8,
+    ) -> Result<Vec<Dt1>, ProtocolError> {
+        let neighbour = pattern.checked_sub(1).unwrap_or(1);
+        let forced_change = (current.get(self.chain_pattern) == Some(pattern)).then_some(neighbour);
+        let address = self.chain_pattern.address(self.format.temp_patch)?;
+        let packets = forced_change
+            .into_iter()
+            .chain([pattern])
+            .map(|pattern| Dt1::new(address, [pattern]))
+            .collect::<Result<_, _>>()?;
+        self.checked(packets)
     }
 
     pub fn check_write(&self, packet: &Dt1) -> Result<(), ProtocolError> {
@@ -260,6 +284,20 @@ impl DeviceProfile {
         }
     }
 
+    pub fn chain_recompute_plan(&self, image: &PatchImage) -> Result<Vec<Dt1>, ProtocolError> {
+        let pattern = self
+            .chain_pattern_of(image)
+            .ok_or(ProtocolError::OutsideLayout(self.chain_pattern.linear()))?;
+        self.chain_write_plan(image, pattern)
+    }
+
+    pub const fn whole_sound_rules(&self) -> VerifyRules {
+        VerifyRules {
+            amp_derived: self.store_compare.amp_derived,
+            linked_types: self.verify_rules.linked_types,
+        }
+    }
+
     fn checked(&self, packets: Vec<Dt1>) -> Result<Vec<Dt1>, ProtocolError> {
         for packet in &packets {
             self.check_write(packet)?;
@@ -273,6 +311,11 @@ const EDITOR_MODE_ON: u8 = 0x01;
 const STORE_BANK: u8 = 0x00;
 const TAP_PRESS: u8 = 0x00;
 const TEMP_CLEAR: u8 = 0x00;
+
+const MK2_STORED_STATUS: [Span; 1] = [Span::between(
+    PatchOffset::new(0x06, 0x50),
+    PatchOffset::new(0x06, 0x61),
+)];
 
 const MK2_AMP_DERIVED: [Span; 2] = [
     Span::between(PatchOffset::new(0x06, 0x00), PatchOffset::new(0x06, 0x13)),
@@ -300,7 +343,7 @@ const MK2_VERIFY_RULES: VerifyRules = VerifyRules {
 };
 
 const MK2_STORE_COMPARE: VerifyRules = VerifyRules {
-    amp_derived: &MK2_AMP_DERIVED,
+    amp_derived: &MK2_STORED_STATUS,
     linked_types: &[],
 };
 

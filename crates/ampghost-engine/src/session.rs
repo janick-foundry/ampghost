@@ -736,17 +736,27 @@ impl Session {
             &conformed
         };
         self.editor_mode_on(sink)?;
-        let plan = match offsets {
+        let sends_chain = offsets.is_none() && profile.has_complete_chain(target);
+        let rules = if sends_chain {
+            profile.whole_sound_rules()
+        } else {
+            profile.verify_rules
+        };
+        let mut plan = match offsets {
             Some(offsets) => profile.partial_write_plan(target, offsets)?,
             None => profile.full_write_plan(target)?,
         };
+        if offsets.is_none() && !sends_chain {
+            tracing::info!("the sound names no complete signal chain, the amp works it out");
+            plan.extend(profile.chain_recompute_plan(target)?);
+        }
         let mut packets = plan.len();
         sink(Event::Progress(Stage::Writing { packets }));
         self.send_packets(&plan, channel)?;
         self.drain(self.timings.settle)?;
         sink(Event::Progress(Stage::Verifying { attempt: 1 }));
         let actual = self.read_temp(channel)?;
-        let report = verify(target, &actual, &profile.verify_rules);
+        let report = verify(target, &actual, &rules);
         if report.is_ok() {
             return Ok(WriteOutcome {
                 attempts: 1,
@@ -768,7 +778,16 @@ impl Session {
         );
         let rewritten = match offsets {
             Some(offsets) => offsets.to_vec(),
-            None => ampghost_params::whole_value_offsets(&report.mismatch_offsets())?,
+            None => ampghost_params::whole_value_offsets(&report.mismatch_offsets())?
+                .into_iter()
+                .chain(
+                    profile
+                        .write_order
+                        .effect_chain
+                        .offsets()
+                        .filter(|_| sends_chain),
+                )
+                .collect(),
         };
         let retry = profile.partial_write_plan(target, &rewritten)?;
         packets += retry.len();
@@ -781,6 +800,9 @@ impl Session {
         let actual = self.read_temp(channel)?;
         let report = verify(target, &actual, &profile.verify_rules);
         if report.is_ok() {
+            if !verify(target, &actual, &rules).is_ok() {
+                tracing::warn!("the amp keeps its own order of the blocks");
+            }
             Ok(WriteOutcome {
                 attempts: 2,
                 packets,
@@ -796,12 +818,13 @@ impl Session {
 
     pub(crate) fn write_chain(
         &mut self,
-        target: &PatchImage,
+        current: &PatchImage,
+        pattern: u8,
         channel: Option<Channel>,
         sink: &mut dyn FnMut(Event),
     ) -> Result<(usize, PatchImage), EngineError> {
         let profile = self.profile()?;
-        let plan = profile.chain_write_plan(target)?;
+        let plan = profile.chain_write_plan(current, pattern)?;
         self.editor_mode_on(sink)?;
         let packets = plan.len();
         sink(Event::Progress(Stage::Writing { packets }));

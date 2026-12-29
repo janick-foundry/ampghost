@@ -225,7 +225,7 @@ pub(super) fn editable_differs(
     image
         .differing_offsets(other)
         .iter()
-        .any(|offset| profile.is_none_or(|profile| !profile.verify_rules.is_amp_derived(*offset)))
+        .any(|offset| profile.is_none_or(|profile| !profile.store_compare.is_amp_derived(*offset)))
 }
 
 pub(super) fn writable(model: &Model) -> bool {

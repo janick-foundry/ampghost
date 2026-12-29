@@ -97,14 +97,25 @@ pub fn print_outcome(outcome: &WriteOutcome) {
     }
 }
 
+fn pattern_text(pattern: Option<u8>) -> String {
+    pattern.map_or_else(
+        || "none of the official ones".to_owned(),
+        |pattern| pattern.to_string(),
+    )
+}
+
 pub fn print_chain_outcome(outcome: &ChainOutcome, profile: &DeviceProfile) {
-    println!("pattern was: {}", outcome.previous);
+    println!("pattern was: {}", pattern_text(outcome.previous));
     println!("requested:   {}", outcome.requested);
     if outcome.packets == 0 {
         println!("chain:       nothing to write, temp already holds this pattern");
         return;
     }
-    println!("read back:   {} ({})", outcome.actual, hex(&outcome.order));
+    println!(
+        "read back:   {} ({})",
+        pattern_text(outcome.actual),
+        hex(&outcome.order)
+    );
     if outcome.is_normalised() {
         println!("chain:       the amp did not keep the pattern (not retried)");
     } else {
