@@ -440,6 +440,14 @@ struct DeriveRequest {
     replace: bool,
 }
 
+const PARAMS_THAT_MOVE_BLOCKS: [&str; 5] = [
+    "chain_preset",
+    "chain_eq_position",
+    "chain_eq2_position",
+    "chain_loop_position",
+    "pedal_fx_position",
+];
+
 fn derive_preset(mut presets: FileStorage, request: &DeriveRequest) -> Result<()> {
     let table = ampghost_params::table()?;
     let from_key = key_for(&request.from)?;
@@ -452,6 +460,12 @@ fn derive_preset(mut presets: FileStorage, request: &DeriveRequest) -> Result<()
             .split_once('=')
             .with_context(|| format!("{entry:?} is not ID=VALUE"))?;
         let param = table.get(id.trim())?;
+        if PARAMS_THAT_MOVE_BLOCKS.contains(&param.id()) {
+            bail!(
+                "{} changes the order of the blocks, which only the amp can work out: change it on the amp and save the sound as a preset",
+                param.id()
+            );
+        }
         let value = parse_value(param, text.trim())?;
         let before = read_value(param, &base.image)?;
         println!(
