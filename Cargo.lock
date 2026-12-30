@@ -36,7 +36,7 @@ dependencies = [
 
 [[package]]
 name = "ampghost-cli"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "ampghost-engine",
  "ampghost-midi",
@@ -52,7 +52,7 @@ dependencies = [
 
 [[package]]
 name = "ampghost-engine"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "ampghost-midi",
  "ampghost-params",
@@ -64,7 +64,7 @@ dependencies = [
 
 [[package]]
 name = "ampghost-gtk"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "ampghost-engine",
  "ampghost-midi",
@@ -87,7 +87,7 @@ dependencies = [
 
 [[package]]
 name = "ampghost-midi"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "alsa",
  "midir",
@@ -97,7 +97,7 @@ dependencies = [
 
 [[package]]
 name = "ampghost-params"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "ampghost-protocol",
  "serde",
@@ -107,14 +107,14 @@ dependencies = [
 
 [[package]]
 name = "ampghost-protocol"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "thiserror 2.0.21",
 ]
 
 [[package]]
 name = "ampghost-store"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "ampghost-protocol",
  "serde",
@@ -124,7 +124,7 @@ dependencies = [
 
 [[package]]
 name = "ampghost-tuner"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "alsa",
  "libc",

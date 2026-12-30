@@ -41,6 +41,18 @@
   </recommends>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.8.0" date="2026-12-30">
+      <description>
+        <p>AmpGhost 0.8 goes beyond a single sound: now you can set up the amp itself, too.</p>
+        <ul>
+          <li>One EQ for every sound: the new Amp Settings bring you the Global EQ as faders, with three sets to switch between. Too much bass in this room? Fix it once and all your sounds follow.</li>
+          <li>Headphones and recordings the way you like them: pick the virtual microphone in front of the speaker, its type and its distance, and set how loud your guitar goes to the computer over USB.</li>
+          <li>New tones are a click away: Add Presets takes you to BOSS Tone Exchange and GuitarPatches, and then imports the file you downloaded.</li>
+          <li>EQ right where you need it: put EQ and EQ 2 before or after the amp, and Send/Return after the amp or after the reverb.</li>
+          <li>Double-click a tone: on GNOME and KDE, a .tsl file opens straight in AmpGhost, ready to try and import.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.7.0" date="2026-12-26">
       <description>
         <p>AmpGhost 0.7 has a brand-new window: pick a channel, pick a sound, and play.</p>
