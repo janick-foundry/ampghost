@@ -315,6 +315,11 @@ impl Engine {
                 .write_chain(pattern, channel, sink)
                 .map(Event::ChainWritten),
             Command::TapTempo(tap) => self.session()?.tap_tempo(tap).map(|()| Event::TempoTapped),
+            Command::ReadSettings => self.session()?.read_settings().map(Event::SettingsRead),
+            Command::WriteSettings(writes) => self
+                .session()?
+                .write_settings(&writes, sink)
+                .map(Event::SettingsWritten),
             Command::ClearTemp { channel } => self.clear_temp(channel, sink),
             Command::SwitchChannel(channel) => self
                 .switch_channel(channel, sink)

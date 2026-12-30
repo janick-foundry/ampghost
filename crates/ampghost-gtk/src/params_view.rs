@@ -9,6 +9,7 @@ use crate::blocks::{self, BlockSpec, Variant};
 use crate::i18n::{tr, trf};
 
 const SPIN_THRESHOLD: u16 = 127;
+const SEARCH_THRESHOLD: usize = 12;
 const MILLIS_PER_MINUTE: u32 = 60_000;
 const BPM_ENTRY_MIN: u16 = 50;
 const BPM_ENTRY_MAX: u16 = 250;
@@ -24,7 +25,7 @@ pub enum Edit {
 
 pub type OnChange = Rc<dyn Fn(&'static str, Edit)>;
 
-type Updater = Box<dyn Fn(u16)>;
+pub type Updater = Box<dyn Fn(u16)>;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Structure {
@@ -211,7 +212,7 @@ impl Section {
     }
 }
 
-fn make_row(
+pub fn make_row(
     param: &'static Param,
     title: &str,
     guard: &Rc<Cell<bool>>,
@@ -397,23 +398,15 @@ fn combo_row(
     guard: &Rc<Cell<bool>>,
     on_change: &OnChange,
 ) -> (gtk::Widget, Updater) {
-    let labels: Vec<String> = options
-        .iter()
-        .map(|option| blocks::pretty_label(&option.label))
-        .collect();
-    let model = gtk::StringList::new(&labels.iter().map(String::as_str).collect::<Vec<_>>());
+    let model = option_model(options);
     let row = adw::ComboRow::builder()
         .title(title)
         .title_lines(1)
         .use_markup(false)
         .model(&model)
         .build();
-    if options.len() > 12 {
-        row.set_expression(Some(gtk::PropertyExpression::new(
-            gtk::StringObject::static_type(),
-            None::<gtk::Expression>,
-            "string",
-        )));
+    if options.len() > SEARCH_THRESHOLD {
+        row.set_expression(Some(option_text()));
         row.set_enable_search(true);
     }
     let id = param.id();
@@ -423,25 +416,80 @@ fn combo_row(
         if handler_guard.get() {
             return;
         }
-        let chosen = usize::try_from(row.selected())
-            .ok()
-            .and_then(|index| options.get(index));
-        if let Some(option) = chosen {
-            callback(id, Edit::Discrete(option.value));
+        if let Some(value) = option_value(options, row.selected()) {
+            callback(id, Edit::Discrete(value));
         }
     });
     let target = row.clone();
     (
         row.upcast(),
-        Box::new(move |value| {
-            let position = options
-                .iter()
-                .position(|option| option.value == value)
-                .and_then(|index| u32::try_from(index).ok())
-                .unwrap_or(gtk::INVALID_LIST_POSITION);
-            target.set_selected(position);
-        }),
+        Box::new(move |value| target.set_selected(option_position(options, value))),
     )
+}
+
+pub fn drop_down(
+    param: &'static Param,
+    options: &'static [EnumOption],
+    name: &str,
+    guard: &Rc<Cell<bool>>,
+    on_change: &OnChange,
+) -> (gtk::DropDown, Updater) {
+    let drop_down = gtk::DropDown::builder()
+        .model(&option_model(options))
+        .css_classes(["fader-choice"])
+        .build();
+    drop_down.update_property(&[gtk::accessible::Property::Label(name)]);
+    if options.len() > SEARCH_THRESHOLD {
+        drop_down.set_expression(Some(option_text()));
+        drop_down.set_enable_search(true);
+    }
+    let id = param.id();
+    let handler_guard = Rc::clone(guard);
+    let callback = Rc::clone(on_change);
+    drop_down.connect_selected_notify(move |drop_down| {
+        if handler_guard.get() {
+            return;
+        }
+        if let Some(value) = option_value(options, drop_down.selected()) {
+            callback(id, Edit::Discrete(value));
+        }
+    });
+    let target = drop_down.clone();
+    (
+        drop_down,
+        Box::new(move |value| target.set_selected(option_position(options, value))),
+    )
+}
+
+fn option_model(options: &[EnumOption]) -> gtk::StringList {
+    let labels: Vec<String> = options
+        .iter()
+        .map(|option| blocks::pretty_label(&option.label))
+        .collect();
+    gtk::StringList::new(&labels.iter().map(String::as_str).collect::<Vec<_>>())
+}
+
+fn option_text() -> gtk::PropertyExpression {
+    gtk::PropertyExpression::new(
+        gtk::StringObject::static_type(),
+        None::<gtk::Expression>,
+        "string",
+    )
+}
+
+fn option_value(options: &[EnumOption], position: u32) -> Option<u16> {
+    usize::try_from(position)
+        .ok()
+        .and_then(|index| options.get(index))
+        .map(|option| option.value)
+}
+
+fn option_position(options: &[EnumOption], value: u16) -> u32 {
+    options
+        .iter()
+        .position(|option| option.value == value)
+        .and_then(|index| u32::try_from(index).ok())
+        .unwrap_or(gtk::INVALID_LIST_POSITION)
 }
 
 fn variant_row(
@@ -451,12 +499,31 @@ fn variant_row(
     guard: &Rc<Cell<bool>>,
     on_change: &OnChange,
 ) -> (gtk::Widget, Updater) {
+    let Some((group, update)) = variant_group(param, options, title, guard, on_change) else {
+        return combo_row(param, options, title, guard, on_change);
+    };
+    let row = adw::ActionRow::builder()
+        .title(title)
+        .title_lines(1)
+        .use_markup(false)
+        .build();
+    row.add_suffix(&group);
+    (row.upcast(), update)
+}
+
+pub fn variant_group(
+    param: &'static Param,
+    options: &'static [EnumOption],
+    title: &str,
+    guard: &Rc<Cell<bool>>,
+    on_change: &OnChange,
+) -> Option<(adw::ToggleGroup, Updater)> {
     let variants: Vec<(&'static EnumOption, Variant)> = options
         .iter()
         .filter_map(|option| Variant::from_label(&option.label).map(|variant| (option, variant)))
         .collect();
     if variants.len() != options.len() {
-        return combo_row(param, options, title, guard, on_change);
+        return None;
     }
     let group = adw::ToggleGroup::builder()
         .valign(gtk::Align::Center)
@@ -485,7 +552,10 @@ fn variant_row(
                 .child(&content)
                 .label(label.as_str())
                 .description(label.as_str())
-                .tooltip(tr(variant.title()))
+                .tooltip(trf(
+                    "{choice} {title}",
+                    &[("choice", &label), ("title", title)],
+                ))
                 .build(),
         );
     }
@@ -504,23 +574,16 @@ fn variant_row(
             callback(id, Edit::Discrete(value));
         }
     });
-    let row = adw::ActionRow::builder()
-        .title(title)
-        .title_lines(1)
-        .use_markup(false)
-        .build();
-    row.add_suffix(&group);
-    (
-        row.upcast(),
-        Box::new(move |value| {
-            let position = values
-                .iter()
-                .position(|&option| option == value)
-                .and_then(|index| u32::try_from(index).ok())
-                .unwrap_or(gtk::INVALID_LIST_POSITION);
-            group.set_active(position);
-        }),
-    )
+    let target = group.clone();
+    let update: Updater = Box::new(move |value| {
+        let position = values
+            .iter()
+            .position(|&option| option == value)
+            .and_then(|index| u32::try_from(index).ok())
+            .unwrap_or(gtk::INVALID_LIST_POSITION);
+        target.set_active(position);
+    });
+    Some((group, update))
 }
 
 #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
@@ -581,6 +644,35 @@ fn scale_row(
     guard: &Rc<Cell<bool>>,
     on_change: &OnChange,
 ) -> (gtk::Widget, Updater) {
+    let value_label = gtk::Label::builder()
+        .xalign(1.0)
+        .css_classes(["numeric", "dim-label"])
+        .build();
+    let label = value_label.clone();
+    let (scale, update) = bound_scale(
+        param,
+        (raw_min, raw_max),
+        gtk::Orientation::Horizontal,
+        title,
+        Rc::new(move |value| label.set_text(&param.describe(value))),
+        guard,
+        on_change,
+    );
+    scale.set_hexpand(true);
+    scale.add_css_class("detail-scale");
+    let row = slider_row(title, &scale, &value_label);
+    (row.upcast(), update)
+}
+
+pub fn bound_scale(
+    param: &'static Param,
+    (raw_min, raw_max): (u16, u16),
+    orientation: gtk::Orientation,
+    name: &str,
+    show: Rc<dyn Fn(u16)>,
+    guard: &Rc<Cell<bool>>,
+    on_change: &OnChange,
+) -> (gtk::Scale, Updater) {
     let adjustment = gtk::Adjustment::new(
         f64::from(raw_min),
         f64::from(raw_min),
@@ -590,25 +682,18 @@ fn scale_row(
         0.0,
     );
     let scale = gtk::Scale::builder()
-        .orientation(gtk::Orientation::Horizontal)
+        .orientation(orientation)
         .adjustment(&adjustment)
         .draw_value(false)
         .digits(0)
         .round_digits(0)
-        .hexpand(true)
-        .css_classes(["detail-scale"])
         .build();
-    scale.update_property(&[gtk::accessible::Property::Label(title)]);
+    scale.update_property(&[gtk::accessible::Property::Label(name)]);
     ignore_wheel(scale.upcast_ref());
-    let value_label = gtk::Label::builder()
-        .xalign(1.0)
-        .css_classes(["numeric", "dim-label"])
-        .build();
-    let row = slider_row(title, &scale, &value_label);
     let id = param.id();
     let handler_guard = Rc::clone(guard);
     let callback = Rc::clone(on_change);
-    let handler_label = value_label.clone();
+    let handler_show = Rc::clone(&show);
     let dragging = Rc::new(Cell::new(false));
     let deferred: Rc<Cell<Option<u16>>> = Rc::new(Cell::new(None));
     let pointer = gtk::EventControllerLegacy::builder()
@@ -619,7 +704,7 @@ fn scale_row(
     let pointer_dragging = Rc::clone(&dragging);
     let pointer_deferred = Rc::clone(&deferred);
     let pointer_adjustment = adjustment.clone();
-    let pointer_label = value_label.clone();
+    let pointer_show = Rc::clone(&show);
     pointer.connect_event(move |_, event| {
         match event.event_type() {
             gtk::gdk::EventType::ButtonPress | gtk::gdk::EventType::TouchBegin => {
@@ -638,7 +723,7 @@ fn scale_row(
                 {
                     let previous = pointer_guard.replace(true);
                     pointer_adjustment.set_value(f64::from(value));
-                    pointer_label.set_text(&param.describe(value));
+                    pointer_show(value);
                     pointer_guard.set(previous);
                 }
             }
@@ -649,13 +734,14 @@ fn scale_row(
     scale.add_controller(pointer);
     scale.connect_value_changed(move |scale| {
         let raw = to_raw(scale.value());
-        handler_label.set_text(&param.describe(raw));
+        handler_show(raw);
         if !handler_guard.get() {
             callback(id, Edit::Continuous(raw));
         }
     });
+    let target = scale.clone();
     (
-        row.upcast(),
+        target,
         Box::new(move |value| {
             if dragging.get() {
                 deferred.set(Some(value));
@@ -663,7 +749,7 @@ fn scale_row(
             }
             deferred.set(None);
             adjustment.set_value(f64::from(value));
-            value_label.set_text(&param.describe(value));
+            show(value);
         }),
     )
 }

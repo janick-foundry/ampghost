@@ -21,6 +21,10 @@ pub enum Job {
         undo: bool,
     },
     TapTempo,
+    ReadSettings {
+        open: bool,
+    },
+    WriteSettings,
     ClearSound,
     RestoreSound,
     Switch(Channel),
@@ -92,7 +96,8 @@ impl Job {
         match self {
             Self::Detect => tr("Looking for Katana…"),
             Self::ReadTemp => tr("Reading from Katana…"),
-            Self::WriteParams => tr("Writing…"),
+            Self::WriteParams | Self::WriteSettings => tr("Writing…"),
+            Self::ReadSettings { .. } => tr("Reading amp settings…"),
             Self::WriteChain { undo: false } => tr("Changing signal chain…"),
             Self::WriteChain { undo: true } => tr("Undoing chain change…"),
             Self::Switch(channel) => {

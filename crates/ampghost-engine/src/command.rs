@@ -1,5 +1,5 @@
 use ampghost_protocol::{
-    Channel, Dt1, Identity, PatchImage, ProgramChangeMap, TapTempo, VerifyReport,
+    Channel, Dt1, Identity, PatchImage, ProgramChangeMap, SettingsImage, TapTempo, VerifyReport,
 };
 use ampghost_store::FullBackup;
 
@@ -59,6 +59,8 @@ pub enum Command {
         channel: Option<Channel>,
     },
     TapTempo(TapTempo),
+    ReadSettings,
+    WriteSettings(Vec<ParamWrite>),
     ClearTemp {
         channel: Option<Channel>,
     },
@@ -313,6 +315,8 @@ pub enum Event {
     WriteVerified(WriteOutcome),
     ChainWritten(ChainOutcome),
     TempoTapped,
+    SettingsRead(SettingsImage),
+    SettingsWritten(SettingsImage),
     TempCleared {
         key: String,
         image: PatchImage,

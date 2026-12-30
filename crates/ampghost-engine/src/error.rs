@@ -36,6 +36,8 @@ pub enum EngineError {
     },
     #[error("verify failed at {} bytes: {}", .mismatches.len(), describe(.mismatches))]
     VerifyFailed { mismatches: Vec<ByteMismatch> },
+    #[error("the Katana kept its previous setting")]
+    SettingsKept,
     #[error("channel {0} is not available on this model")]
     ChannelUnavailable(Channel),
     #[error("switching to {wanted} failed, amp reports {}", actual.map_or_else(|| "nothing".to_owned(), |channel| channel.to_string()))]

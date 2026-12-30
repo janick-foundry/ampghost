@@ -6,6 +6,7 @@ use crate::format::{MK2_FORMAT, MK2_LINKED, MK2_SYSEX, PatchFormat};
 use crate::identity::Identity;
 use crate::patch::{PATCH_NAME, PatchImage, PatchOffset, Span};
 use crate::plan::{WriteOrder, plan_full_write, plan_partial_write};
+use crate::settings::SettingSpan;
 use crate::sysex::{Dt1, Incoming, ROLAND_ID, Rq1, SysexHeader};
 use crate::verify::VerifyRules;
 
@@ -48,6 +49,7 @@ pub struct DeviceProfile {
     pub chain_pattern: PatchOffset,
     pub chain_patterns: &'static [[u8; 5]],
     pub backup: BackupLayout,
+    pub settings: &'static [SettingSpan],
 }
 
 impl DeviceProfile {
@@ -266,6 +268,9 @@ impl DeviceProfile {
                 _ => Err(forbidden()),
             };
         }
+        if self.setting_maximum(packet.address()).is_some() {
+            return self.check_setting_write(packet);
+        }
         let start = packet
             .address()
             .distance_from(self.format.temp_patch)
@@ -282,6 +287,23 @@ impl DeviceProfile {
         } else {
             Err(forbidden())
         }
+    }
+
+    pub fn check_setting_write(&self, packet: &Dt1) -> Result<(), ProtocolError> {
+        match (self.setting_maximum(packet.address()), packet.data()) {
+            (Some(maximum), &[value]) if value <= maximum => Ok(()),
+            _ => Err(ProtocolError::WriteForbidden {
+                address: packet.address(),
+                len: packet.data().len(),
+            }),
+        }
+    }
+
+    fn setting_maximum(&self, address: Address) -> Option<u8> {
+        self.settings.iter().find_map(|span| {
+            let position = usize::try_from(address.distance_from(span.first)?).ok()?;
+            span.maxima.get(position).copied()
+        })
     }
 
     pub fn chain_recompute_plan(&self, image: &PatchImage) -> Result<Vec<Dt1>, ProtocolError> {
@@ -336,6 +358,41 @@ const MK2_CHAIN_PATTERN: PatchOffset = PatchOffset::new(0x06, 0x20);
 const MK2_STORED_PATCH_SLOTS: u8 = 9;
 const MK2_STORED_PATCH_PAGE: u8 = 0x10;
 const MK2_BACKUP_READ_CHUNK: u32 = 128;
+
+const MK2_GLOBAL_EQ_SET: [u8; 24] = [
+    1, 3, 17, 40, 27, 5, 40, 27, 5, 40, 40, 14, 40, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48,
+];
+
+const MK2_SETTINGS: [SettingSpan; 7] = [
+    SettingSpan {
+        first: Address::from_parts(0x00, 0x00, 0x00, 0x01),
+        maxima: &[40, 100, 100],
+    },
+    SettingSpan {
+        first: Address::from_parts(0x00, 0x00, 0x00, 0x06),
+        maxima: &[1, 100],
+    },
+    SettingSpan {
+        first: Address::from_parts(0x00, 0x00, 0x00, 0x10),
+        maxima: &[1],
+    },
+    SettingSpan {
+        first: Address::from_parts(0x00, 0x00, 0x00, 0x2E),
+        maxima: &[2],
+    },
+    SettingSpan {
+        first: Address::from_parts(0x00, 0x00, 0x00, 0x30),
+        maxima: &MK2_GLOBAL_EQ_SET,
+    },
+    SettingSpan {
+        first: Address::from_parts(0x00, 0x00, 0x00, 0x50),
+        maxima: &MK2_GLOBAL_EQ_SET,
+    },
+    SettingSpan {
+        first: Address::from_parts(0x00, 0x00, 0x00, 0x70),
+        maxima: &MK2_GLOBAL_EQ_SET,
+    },
+];
 
 const MK2_VERIFY_RULES: VerifyRules = VerifyRules {
     amp_derived: &MK2_AMP_DERIVED,
@@ -503,6 +560,7 @@ pub static KATANA_50_MK2: DeviceProfile = DeviceProfile {
         stored_patch_page: MK2_STORED_PATCH_PAGE,
         read_chunk: MK2_BACKUP_READ_CHUNK,
     },
+    settings: &MK2_SETTINGS,
 };
 
 pub static KATANA_HEAD_MK2: DeviceProfile = DeviceProfile {
@@ -534,6 +592,7 @@ pub static KATANA_HEAD_MK2: DeviceProfile = DeviceProfile {
         stored_patch_page: MK2_STORED_PATCH_PAGE,
         read_chunk: MK2_BACKUP_READ_CHUNK,
     },
+    settings: &MK2_SETTINGS,
 };
 
 pub static KATANA_100_MK2: DeviceProfile = DeviceProfile {
@@ -565,6 +624,7 @@ pub static KATANA_100_MK2: DeviceProfile = DeviceProfile {
         stored_patch_page: MK2_STORED_PATCH_PAGE,
         read_chunk: MK2_BACKUP_READ_CHUNK,
     },
+    settings: &MK2_SETTINGS,
 };
 
 pub static KATANA_100_212_MK2: DeviceProfile = DeviceProfile {
@@ -596,6 +656,7 @@ pub static KATANA_100_212_MK2: DeviceProfile = DeviceProfile {
         stored_patch_page: MK2_STORED_PATCH_PAGE,
         read_chunk: MK2_BACKUP_READ_CHUNK,
     },
+    settings: &MK2_SETTINGS,
 };
 
 pub static KATANA_ARTIST_MK2: DeviceProfile = DeviceProfile {
@@ -627,6 +688,7 @@ pub static KATANA_ARTIST_MK2: DeviceProfile = DeviceProfile {
         stored_patch_page: MK2_STORED_PATCH_PAGE,
         read_chunk: MK2_BACKUP_READ_CHUNK,
     },
+    settings: &MK2_SETTINGS,
 };
 
 pub static KATANA_50_EX_MK2: DeviceProfile = DeviceProfile {
@@ -658,6 +720,7 @@ pub static KATANA_50_EX_MK2: DeviceProfile = DeviceProfile {
         stored_patch_page: MK2_STORED_PATCH_PAGE,
         read_chunk: MK2_BACKUP_READ_CHUNK,
     },
+    settings: &MK2_SETTINGS,
 };
 
 pub static KATANA_ARTIST_HEAD_MK2: DeviceProfile = DeviceProfile {
@@ -689,6 +752,7 @@ pub static KATANA_ARTIST_HEAD_MK2: DeviceProfile = DeviceProfile {
         stored_patch_page: MK2_STORED_PATCH_PAGE,
         read_chunk: MK2_BACKUP_READ_CHUNK,
     },
+    settings: &MK2_SETTINGS,
 };
 
 pub static PROFILES: [&DeviceProfile; 7] = [

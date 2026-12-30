@@ -69,6 +69,15 @@ pub(super) fn build_status_page() -> (adw::StatusPage, gtk::Button) {
     (page, retry_button)
 }
 
+pub(super) fn build_stack(status: &adw::StatusPage, editor: &gtk::ScrolledWindow) -> gtk::Stack {
+    let stack = gtk::Stack::builder()
+        .transition_type(gtk::StackTransitionType::Crossfade)
+        .build();
+    stack.add_named(status, Some("status"));
+    stack.add_named(editor, Some("editor"));
+    stack
+}
+
 pub(super) fn build_shared_banner() -> adw::Banner {
     adw::Banner::builder()
         .use_markup(false)

@@ -7,6 +7,7 @@ mod identity;
 mod patch;
 mod plan;
 mod profile;
+mod settings;
 mod sysex;
 mod verify;
 
@@ -22,5 +23,6 @@ pub use patch::{
 };
 pub use plan::{WriteOrder, plan_full_write, plan_partial_write};
 pub use profile::{ChannelRow, DeviceProfile, KATANA_50_MK2, PROFILES, TapTempo, profile_for};
+pub use settings::{SettingSpan, SettingsImage};
 pub use sysex::{Dt1, Incoming, Rq1, SysexHeader, checksum, program_change, split_messages};
 pub use verify::{ByteMismatch, LinkedType, VerifyReport, VerifyRules, verify};

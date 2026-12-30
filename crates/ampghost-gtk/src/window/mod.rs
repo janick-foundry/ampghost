@@ -36,6 +36,7 @@ mod detail;
 mod layout;
 mod model;
 mod presets;
+mod settings;
 mod sound;
 mod sounds;
 mod status;
@@ -49,7 +50,7 @@ use detail::{build_detail, build_editor};
 use layout::Layout;
 use model::{Model, Source, Trial, writable};
 use sounds::SoundColumn;
-use status::{build_header, build_shared_banner, build_status_page};
+use status::{build_header, build_shared_banner, build_stack, build_status_page};
 
 type Handler = Box<dyn Fn(&Rc<Ui>)>;
 
@@ -101,6 +102,7 @@ pub struct Ui {
     offer: RefCell<Option<undo::Offer>>,
     returning: Cell<bool>,
     params: RefCell<Option<ParamsView>>,
+    amp_settings: RefCell<Option<settings::AmpSettings>>,
 }
 
 const OPEN_TONE_FILE: &str = "win.open-tone-file";
@@ -171,6 +173,7 @@ fn install_actions(app: &adw::Application, ui: &Rc<Ui>) {
         }
     });
     ui.window.add_action(&show_backup);
+    simple("amp-settings", Box::new(|ui| ui.read_amp_settings()));
     simple("backup-amp", Box::new(Ui::choose_backup_file));
     simple("add-presets", Box::new(|ui| ui.open_add_presets()));
     simple("import-tone", Box::new(Ui::choose_tone_file));
@@ -245,6 +248,7 @@ fn main_menu() -> gio::Menu {
     tools.append(Some(&tr("Tuner")), Some("win.tuner"));
     menu.append_section(None, &tools);
     let amp = gio::Menu::new();
+    amp.append(Some(&tr("Amp Settings…")), Some("win.amp-settings"));
     amp.append(Some(&tr("Reload From Amp")), Some("win.reload"));
     amp.append(Some(&tr("Reconnect")), Some("win.reconnect"));
     amp.append(Some(&tr("Back Up Amp…")), Some("win.backup-amp"));
@@ -277,12 +281,7 @@ impl Ui {
         let editor = build_editor(&chain, &detail.clamp, &output);
 
         let (status_page, retry_button) = build_status_page();
-        let stack = gtk::Stack::builder()
-            .transition_type(gtk::StackTransitionType::Crossfade)
-            .build();
-        stack.add_named(&status_page, Some("status"));
-        stack.add_named(&editor, Some("editor"));
-
+        let stack = build_stack(&status_page, &editor);
         let banner = build_shared_banner();
         let stage = layout::build_stage(&header, &banner, &stack);
         let channels = ChannelColumn::new();
@@ -364,6 +363,7 @@ impl Ui {
             offer: RefCell::new(None),
             returning: Cell::new(false),
             params: RefCell::new(None),
+            amp_settings: RefCell::new(None),
         });
         ui.connect_columns();
         ui.connect_chain_picker();
@@ -553,6 +553,8 @@ impl Ui {
             | Event::ChannelStored(_)
             | Event::ChannelChecked(_)
             | Event::ChannelRestored(_)) => self.on_store_event(job.as_ref(), event),
+            Event::SettingsRead(image) => self.on_settings_read(job.as_ref(), image),
+            Event::SettingsWritten(image) => self.on_settings_written(image),
             Event::TempoTapped | Event::ShutDown => {}
         }
         if switched && self.returning.take() {
@@ -731,6 +733,8 @@ impl Ui {
                 self.on_clear_failed(&job, error);
             }
             (Some(Job::TapTempo), _) => self.on_tap_failed(error),
+            (Some(Job::ReadSettings { .. }), _) => self.on_settings_read_failed(error),
+            (Some(Job::WriteSettings), _) => self.on_settings_write_failed(error),
             _ => self.toast(&report::chain(error)),
         }
     }
@@ -802,6 +806,7 @@ impl Ui {
             model.failed_detect = true;
         }
         self.hide_offer();
+        self.dismiss_amp_settings();
         self.announce(&tr("Katana disconnected"));
         self.end_status();
         self.refresh_all();
@@ -849,6 +854,7 @@ impl Ui {
     }
 
     fn apply_unsolicited(self: &Rc<Self>, packet: &Dt1) {
+        self.apply_settings_packet(packet);
         let Some(profile) = self.profile() else {
             return;
         };
@@ -908,6 +914,7 @@ impl Ui {
         self.refresh_preset_actions();
         let has_presets = !self.model.borrow().presets.is_empty();
         for (name, enabled) in [
+            ("amp-settings", writable && !busy),
             ("backup-amp", writable && !busy),
             ("import-tone", writable && !busy),
             ("export-presets", writable && has_presets),

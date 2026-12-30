@@ -8,6 +8,8 @@ use ampghost_protocol::{
     VerifyRules, parse_current_channel, profile_for, program_change, verify,
 };
 
+mod settings;
+
 use crate::clock::Clock;
 use crate::command::{AmpSwitch, DeviceInfo, Event, Stage, SwitchOutcome, WriteOutcome};
 use crate::error::{EngineError, describe};
@@ -374,10 +376,7 @@ impl Session {
             .retain(|packet| packet.end() <= start || packet.start() >= end);
         let discarded = before - self.unsolicited.len();
         if discarded > 0 {
-            tracing::info!(
-                discarded,
-                "dropping temp packets superseded by a fresh read"
-            );
+            tracing::info!(discarded, "dropping packets superseded by a fresh read");
         }
     }
 

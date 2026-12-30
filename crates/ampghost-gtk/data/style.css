@@ -310,3 +310,48 @@
 .sound-list > row:not(.lit) menubutton > button:not(:hover):not(:checked) {
   color: color-mix(in srgb, currentColor 60%, transparent);
 }
+
+.fader-card {
+  padding: 12px 14px;
+}
+
+.fader-card > separator {
+  margin: 0 4px;
+}
+
+.fader-value {
+  font-size: 0.85em;
+}
+
+.fader-fill {
+  color: var(--accent-bg-color);
+}
+
+.fader > trough,
+.fader:hover > trough,
+.fader:active > trough {
+  background-color: transparent;
+}
+
+scale.fader.vertical {
+  padding: 8px 12px;
+}
+
+scale.fader.horizontal {
+  padding: 8px 0;
+}
+
+.fader-choice > button {
+  padding: 0 6px;
+  min-height: 26px;
+  min-width: 64px;
+  font-weight: normal;
+}
+
+.fader-choice > button:not(:hover):not(:active):not(:checked) {
+  background-color: transparent;
+}
+
+.slider-card {
+  padding: 12px 16px;
+}

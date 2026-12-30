@@ -1,8 +1,8 @@
 use std::error::Error;
 
 use ampghost_protocol::{
-    Address, Dt1, Incoming, KATANA_50_MK2, PatchImage, PatchOffset, ProtocolError, Rq1, Size,
-    SysexHeader, TapTempo, checksum, split_messages,
+    Address, DeviceProfile, Dt1, Incoming, KATANA_50_MK2, PatchImage, PatchOffset, ProtocolError,
+    Rq1, Size, SysexHeader, TapTempo, checksum, split_messages,
 };
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -78,8 +78,73 @@ fn split_messages_ignores_noise() {
     );
 }
 
+fn check_settings_allowlist(profile: &DeviceProfile) -> TestResult {
+    let global_eq_set_last = 48;
+    for (address, maximum) in [
+        (Address::from_parts(0x00, 0x00, 0x00, 0x01), 40),
+        (Address::from_parts(0x00, 0x00, 0x00, 0x03), 100),
+        (Address::from_parts(0x00, 0x00, 0x00, 0x06), 1),
+        (Address::from_parts(0x00, 0x00, 0x00, 0x07), 100),
+        (Address::from_parts(0x00, 0x00, 0x00, 0x10), 1),
+        (Address::from_parts(0x00, 0x00, 0x00, 0x2E), 2),
+        (Address::from_parts(0x00, 0x00, 0x00, 0x30), 1),
+        (
+            Address::from_parts(0x00, 0x00, 0x00, 0x47),
+            global_eq_set_last,
+        ),
+        (Address::from_parts(0x00, 0x00, 0x00, 0x50), 1),
+        (
+            Address::from_parts(0x00, 0x00, 0x00, 0x67),
+            global_eq_set_last,
+        ),
+        (Address::from_parts(0x00, 0x00, 0x00, 0x70), 1),
+        (
+            Address::from_parts(0x00, 0x00, 0x01, 0x07),
+            global_eq_set_last,
+        ),
+    ] {
+        profile.check_write(&Dt1::new(address, [0])?)?;
+        profile.check_write(&Dt1::new(address, [maximum])?)?;
+        for data in [vec![maximum + 1], vec![0, 0]] {
+            let packet = Dt1::new(address, data)?;
+            assert!(
+                matches!(
+                    profile.check_write(&packet),
+                    Err(ProtocolError::WriteForbidden { .. })
+                ),
+                "{packet}"
+            );
+        }
+    }
+    for address in [
+        Address::from_parts(0x00, 0x00, 0x00, 0x00),
+        Address::from_parts(0x00, 0x00, 0x00, 0x04),
+        Address::from_parts(0x00, 0x00, 0x00, 0x05),
+        Address::from_parts(0x00, 0x00, 0x00, 0x08),
+        Address::from_parts(0x00, 0x00, 0x00, 0x11),
+        Address::from_parts(0x00, 0x00, 0x00, 0x28),
+        Address::from_parts(0x00, 0x00, 0x00, 0x29),
+        Address::from_parts(0x00, 0x00, 0x00, 0x2F),
+        Address::from_parts(0x00, 0x00, 0x00, 0x48),
+        Address::from_parts(0x00, 0x00, 0x01, 0x08),
+        Address::from_parts(0x00, 0x00, 0x01, 0x10),
+        Address::from_parts(0x00, 0x01, 0x00, 0x00),
+        Address::from_parts(0x00, 0x02, 0x00, 0x00),
+    ] {
+        let packet = Dt1::new(address, [0])?;
+        assert!(
+            matches!(
+                profile.check_write(&packet),
+                Err(ProtocolError::WriteForbidden { .. })
+            ),
+            "{packet}"
+        );
+    }
+    Ok(())
+}
+
 #[test]
-fn check_write_allows_temp_editor_mode_channel_store_tap_and_clear_only() -> TestResult {
+fn check_write_allows_temp_settings_editor_mode_channel_store_tap_and_clear_only() -> TestResult {
     let profile = &KATANA_50_MK2;
     profile.check_write(&Dt1::new(
         Address::from_parts(0x60, 0x00, 0x00, 0x00),
@@ -100,6 +165,7 @@ fn check_write_allows_temp_editor_mode_channel_store_tap_and_clear_only() -> Tes
     let clear = Dt1::new(Address::from_parts(0x7F, 0x01, 0x00, 0x03), [0x00])?;
     profile.check_write(&clear)?;
     assert_eq!(profile.clear_packet()?, clear);
+    check_settings_allowlist(profile)?;
     for row in [1, 2, 5, 6] {
         profile.check_write(&Dt1::new(
             Address::from_parts(0x7F, 0x00, 0x01, 0x04),

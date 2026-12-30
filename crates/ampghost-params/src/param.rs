@@ -1,6 +1,6 @@
 use std::fmt;
 
-use ampghost_protocol::PatchOffset;
+use ampghost_protocol::{Address, PatchOffset};
 use serde::Deserialize;
 
 use crate::error::ParamsError;
@@ -107,6 +107,11 @@ impl Param {
 
     pub fn address_bytes(&self) -> [u8; 4] {
         self.raw.addr
+    }
+
+    pub fn address(&self) -> Address {
+        let [a, b, c, d] = self.raw.addr;
+        Address::from_parts(a, b, c, d)
     }
 
     pub fn block(&self) -> &str {

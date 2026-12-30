@@ -1,9 +1,11 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 mod add_presets;
+mod amp_settings;
 mod blocks;
 mod bridge;
 mod dialogs;
+mod fader;
 mod files;
 mod i18n;
 mod jobs;
