@@ -15,9 +15,10 @@
       <li>Edit amp, booster, effects, delay, reverb and noise gate parameters live</li>
       <li>Keep a library of local presets and apply them to the amp</li>
       <li>Switch amp channels</li>
+      <li>Set the Global EQ, the USB levels and the microphone for headphones and recording</li>
       <li>Back up the amp to a BOSS TONE STUDIO file and import or export presets in the .tsl format</li>
     </ul>
-    <p>AmpGhost writes edits to the temporary patch of the amp. It stores a sound to a channel only when you press Save or undo a save, and it never writes system settings. The temporary patch is backed up automatically before a whole patch replaces it. The whole Katana MK II family is supported: the 50, 50 EX, 100, 100/212, HEAD, Artist and Artist HEAD.</p>
+    <p>AmpGhost writes edits to the temporary patch of the amp. It stores a sound to a channel only when you press Save or undo a save. Of the system settings it writes only the Global EQ, the USB levels and the Line Out microphone. The temporary patch is backed up automatically before a whole patch replaces it. The whole Katana MK II family is supported: the 50, 50 EX, 100, 100/212, HEAD, Artist and Artist HEAD.</p>
     <p>BOSS and KATANA are trademarks of Roland Corporation. AmpGhost is not affiliated with or endorsed by Roland Corporation.</p>
   </description>
   <launchable type="desktop-id">io.github.janick_foundry.AmpGhost.desktop</launchable>

@@ -11,7 +11,7 @@ Control your BOSS Katana MK II amp from Linux
 [![Flatpak](https://img.shields.io/badge/Flatpak-x86__64-4A86CF?logo=flatpak&logoColor=white)](https://github.com/janick-foundry/ampghost/releases/latest)
 [![Made with libadwaita 1.10](https://img.shields.io/badge/made_with-libadwaita_1.10-4A86CF?logo=gnome&logoColor=white)](https://gnome.pages.gitlab.gnome.org/libadwaita/)
 
-<img src="docs/screenshots/main-window.png" alt="AmpGhost with the channels and sounds of a Katana 50 MK II beside its signal chain, half in the dark and half in the light style">
+<img src="docs/screenshots/main-window.png" alt="AmpGhost with the channels and sounds of a Katana 50 MK II beside its signal chain">
 
 </div>
 
@@ -39,11 +39,27 @@ channel with one click. Changed your mind? Press Undo right after and the previo
 
 ### Bring your own tones
 
-Import `.tsl` files from [BOSS Tone Exchange](https://bosstoneexchange.com/gear/katana_mk2/) or from
-the community at [GuitarPatches](https://www.guitarpatches.com/patches.php?unit=KATANAMKII), and try
-them on the amp before you keep them.
+Press Add Presets, download a `.tsl` file from
+[BOSS Tone Exchange](https://bosstoneexchange.com/gear/katana_mk2/) or from the community at
+[GuitarPatches](https://www.guitarpatches.com/patches.php?unit=KATANAMKII), and import it. You can try
+every tone on the amp before you keep it.
 
-<img src="docs/screenshots/import-preset.png" alt="Importing a liveset: pick one of its patches, try it on the amp, then save it or all of them as presets">
+<div align="center">
+
+<img src="docs/screenshots/import-preset.png" alt="Add Presets with links to the two websites and a button to choose the file, and the import: pick a tone, try it on the amp, then save it or all of them as presets">
+
+</div>
+
+### Set up the amp itself
+
+Some settings belong to the amp, not to a single sound. Fit all your sounds to the room with the
+Global EQ, pick the virtual microphone for your headphones and recordings, and set the USB levels.
+
+<div align="center">
+
+<img src="docs/screenshots/amp-settings.png" width="700" alt="Amp Settings with the Global EQ as ten faders, and pages for USB and the microphone">
+
+</div>
 
 ### Tune your guitar
 
