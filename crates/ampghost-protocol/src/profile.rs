@@ -363,7 +363,9 @@ const MK2_GLOBAL_EQ_SET: [u8; 24] = [
     1, 3, 17, 40, 27, 5, 40, 27, 5, 40, 40, 14, 40, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48, 48,
 ];
 
-const MK2_SETTINGS: [SettingSpan; 7] = [
+const MK2_LINE_OUT_MIC: [u8; 3] = [4, 20, 10];
+
+const MK2_SETTINGS: [SettingSpan; 11] = [
     SettingSpan {
         first: Address::from_parts(0x00, 0x00, 0x00, 0x01),
         maxima: &[40, 100, 100],
@@ -375,6 +377,10 @@ const MK2_SETTINGS: [SettingSpan; 7] = [
     SettingSpan {
         first: Address::from_parts(0x00, 0x00, 0x00, 0x10),
         maxima: &[1],
+    },
+    SettingSpan {
+        first: Address::from_parts(0x00, 0x00, 0x00, 0x29),
+        maxima: &[2],
     },
     SettingSpan {
         first: Address::from_parts(0x00, 0x00, 0x00, 0x2E),
@@ -391,6 +397,18 @@ const MK2_SETTINGS: [SettingSpan; 7] = [
     SettingSpan {
         first: Address::from_parts(0x00, 0x00, 0x00, 0x70),
         maxima: &MK2_GLOBAL_EQ_SET,
+    },
+    SettingSpan {
+        first: Address::from_parts(0x00, 0x00, 0x01, 0x10),
+        maxima: &[1, 1],
+    },
+    SettingSpan {
+        first: Address::from_parts(0x00, 0x00, 0x01, 0x12),
+        maxima: &MK2_LINE_OUT_MIC,
+    },
+    SettingSpan {
+        first: Address::from_parts(0x00, 0x00, 0x01, 0x18),
+        maxima: &MK2_LINE_OUT_MIC,
     },
 ];
 

@@ -1,3 +1,5 @@
+mod microphone;
+
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -8,6 +10,7 @@ use crate::blocks;
 use crate::fader::{self, Fader, Reading};
 use crate::i18n::tr;
 use crate::params_view::{self, CONTENT_WIDTH, OnChange, Updater};
+use microphone::Microphone;
 
 const PAGE_MARGIN: i32 = 24;
 const PAGE_TOP_MARGIN: i32 = 8;
@@ -96,10 +99,13 @@ const PARAMETRIC: [Band; 4] = [
     },
 ];
 
+pub type OnChoose = Rc<dyn Fn(&[(&'static str, u16)])>;
+
 struct Controls<'a> {
     table: &'static ParamTable,
     guard: Rc<Cell<bool>>,
     on_change: &'a OnChange,
+    on_choose: &'a OnChoose,
     updaters: Vec<(&'static str, Updater)>,
 }
 
@@ -395,22 +401,29 @@ pub struct AmpSettingsView {
     dialog: adw::Dialog,
     toasts: adw::ToastOverlay,
     global_eq: GlobalEq,
+    microphone: Microphone,
     guard: Rc<Cell<bool>>,
     updaters: Vec<(&'static str, Updater)>,
 }
 
 impl AmpSettingsView {
-    pub fn new(table: &'static ParamTable, on_change: &OnChange) -> Result<Self, ParamsError> {
+    pub fn new(
+        table: &'static ParamTable,
+        on_change: &OnChange,
+        on_choose: &OnChoose,
+    ) -> Result<Self, ParamsError> {
         let guard = Rc::new(Cell::new(true));
         let mut controls = Controls {
             table,
             guard: Rc::clone(&guard),
             on_change,
+            on_choose,
             updaters: Vec::new(),
         };
 
         let global_eq = controls.global_eq()?;
         let usb = controls.usb()?;
+        let microphone = Microphone::new(&mut controls)?;
         let stack = adw::ViewStack::new();
         stack.add_titled(
             &scrolled_page(&global_eq.root),
@@ -418,12 +431,18 @@ impl AmpSettingsView {
             &tr("Global EQ"),
         );
         stack.add_titled(&scrolled_page(&usb), Some("usb"), &tr("USB"));
+        stack.add_titled(
+            &scrolled_page(&microphone.root),
+            Some("microphone"),
+            &tr("Microphone"),
+        );
         let (dialog, toasts) = build_dialog(&stack);
         guard.set(false);
         Ok(Self {
             dialog,
             toasts,
             global_eq,
+            microphone,
             guard,
             updaters: controls.updaters,
         })
@@ -446,6 +465,7 @@ impl AmpSettingsView {
             }
         }
         self.global_eq.show(values);
+        self.microphone.show(values);
         self.guard.set(previous);
     }
 }

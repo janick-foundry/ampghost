@@ -704,7 +704,7 @@
 {"id":"global_eq_geq_8khz","area":"system","addr":[0,0,0,38],"block":"global_eq","label":"GEQ: 8KHz","raw_min":0,"raw_max":48,"disp_min":-12.0,"disp_max":12.0,"unit":"dB","kind":"range","size":1,"source":"bts"},
 {"id":"global_eq_geq_16khz","area":"system","addr":[0,0,0,39],"block":"global_eq","label":"GEQ: 16KHz","raw_min":0,"raw_max":48,"disp_min":-12.0,"disp_max":12.0,"unit":"dB","kind":"range","size":1,"source":"bts"},
 {"id":"global_eq_geq_level","area":"system","addr":[0,0,0,40],"block":"global_eq","label":"GEQ: Level","raw_min":0,"raw_max":48,"disp_min":-12.0,"disp_max":12.0,"unit":"dB","kind":"range","size":1,"source":"bts"},
-{"id":"output_output_line_out_mode","area":"system","addr":[0,0,0,41],"block":"output","label":"Output: Line Out Mode","kind":"enum","size":1,"options":[{"v":0,"label":"Record"},{"v":1,"label":"Live"},{"v":2,"label":"Blend"}],"source":"bts"},
+{"id":"line_out_air_feel","area":"system","addr":[0,0,0,41],"block":"line_out","label":"Air Feel","kind":"enum","size":1,"options":[{"v":0,"label":"Rec"},{"v":1,"label":"Live"},{"v":2,"label":"Blend"}],"source":"bts"},
 {"id":"output_output_expand_mode","area":"system","addr":[0,0,0,42],"block":"output","label":"Output: Expand Mode","kind":"enum","size":1,"options":[{"v":0,"label":"Off"},{"v":1,"label":"On"}],"source":"bts"},
 {"id":"output_power_amp_in_hp_type","area":"system","addr":[0,0,0,43],"block":"output","label":"Power Amp In HP Type","kind":"enum","size":1,"options":[{"v":0,"label":"Flat"},{"v":1,"label":"6dB/Oct"},{"v":2,"label":"12dB/Oct"},{"v":3,"label":"18dB/Oct"},{"v":4,"label":"24dB/Oct"}],"source":"bts"},
 {"id":"output_power_amp_in_hp_freq","area":"system","addr":[0,0,0,44],"block":"output","label":"Power Amp In HP Freq","raw_min":0,"raw_max":99,"disp_min":1.0,"disp_max":100.0,"unit":"Hz","kind":"range","size":1,"source":"bts"},
@@ -786,5 +786,13 @@
 {"id":"usb_effect_out_level","area":"system","addr":[0,0,0,2],"block":"usb","label":"Effect Out Level","raw_min":0,"raw_max":100,"disp_min":0.0,"disp_max":200.0,"unit":"%","kind":"range","size":1,"source":"bts"},
 {"id":"usb_dry_out_level","area":"system","addr":[0,0,0,7],"block":"usb","label":"Dry Out Level","raw_min":0,"raw_max":100,"disp_min":0.0,"disp_max":200.0,"unit":"%","kind":"range","size":1,"source":"bts"},
 {"id":"usb_to_effect_level","area":"system","addr":[0,0,0,1],"block":"usb","label":"To Effect Level","raw_min":0,"raw_max":40,"disp_min":-20.0,"disp_max":20.0,"unit":"dB","kind":"range","size":1,"source":"bts"},
-{"id":"usb_loop_back","area":"system","addr":[0,0,0,6],"block":"usb","label":"Loop Back","kind":"enum","size":1,"options":[{"v":0,"label":"Off"},{"v":1,"label":"On"}],"source":"bts"}
+{"id":"usb_loop_back","area":"system","addr":[0,0,0,6],"block":"usb","label":"Loop Back","kind":"enum","size":1,"options":[{"v":0,"label":"Off"},{"v":1,"label":"On"}],"source":"bts"},
+{"id":"line_out_custom","area":"system","addr":[0,0,1,16],"block":"line_out","label":"Custom","kind":"enum","size":1,"options":[{"v":0,"label":"Off"},{"v":1,"label":"On"}],"source":"bts"},
+{"id":"line_out_mic","area":"system","addr":[0,0,1,17],"block":"line_out","label":"Custom Select","kind":"enum","size":1,"options":[{"v":0,"label":"Mic 1"},{"v":1,"label":"Mic 2"}],"source":"bts"},
+{"id":"line_out_mic_1_type","area":"system","addr":[0,0,1,18],"block":"line_out","label":"Mic 1: Type","kind":"enum","size":1,"options":[{"v":0,"label":"Dynamic 57"},{"v":1,"label":"Dynamic 421"},{"v":2,"label":"Condenser 451"},{"v":3,"label":"Condenser 87"},{"v":4,"label":"Ribbon 121"}],"source":"bts"},
+{"id":"line_out_mic_1_distance","area":"system","addr":[0,0,1,19],"block":"line_out","label":"Mic 1: Distance","raw_min":0,"raw_max":20,"disp_min":0.0,"disp_max":20.0,"unit":"cm","kind":"range","size":1,"source":"bts"},
+{"id":"line_out_mic_1_position","area":"system","addr":[0,0,1,20],"block":"line_out","label":"Mic 1: Position","raw_min":0,"raw_max":10,"disp_min":0.0,"disp_max":10.0,"unit":"cm","kind":"range","size":1,"source":"bts"},
+{"id":"line_out_mic_2_type","area":"system","addr":[0,0,1,24],"block":"line_out","label":"Mic 2: Type","kind":"enum","size":1,"options":[{"v":0,"label":"Dynamic 57"},{"v":1,"label":"Dynamic 421"},{"v":2,"label":"Condenser 451"},{"v":3,"label":"Condenser 87"},{"v":4,"label":"Ribbon 121"}],"source":"bts"},
+{"id":"line_out_mic_2_distance","area":"system","addr":[0,0,1,25],"block":"line_out","label":"Mic 2: Distance","raw_min":0,"raw_max":20,"disp_min":0.0,"disp_max":20.0,"unit":"cm","kind":"range","size":1,"source":"bts"},
+{"id":"line_out_mic_2_position","area":"system","addr":[0,0,1,26],"block":"line_out","label":"Mic 2: Position","raw_min":0,"raw_max":10,"disp_min":0.0,"disp_max":10.0,"unit":"cm","kind":"range","size":1,"source":"bts"}
 ]}

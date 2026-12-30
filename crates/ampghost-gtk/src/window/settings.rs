@@ -6,7 +6,7 @@ use ampghost_engine::{Command, EngineError, ParamWrite};
 use ampghost_protocol::{Dt1, SettingsImage};
 use gtk::glib;
 
-use crate::amp_settings::AmpSettingsView;
+use crate::amp_settings::{AmpSettingsView, OnChoose};
 use crate::dialogs;
 use crate::i18n::{tr, trf};
 use crate::jobs::Job;
@@ -160,7 +160,13 @@ impl Ui {
                 ui.edit_setting(id, edit);
             }
         });
-        let view = match AmpSettingsView::new(self.table, &on_change) {
+        let weak = Rc::downgrade(self);
+        let on_choose: OnChoose = Rc::new(move |values| {
+            if let Some(ui) = weak.upgrade() {
+                ui.choose_settings(values);
+            }
+        });
+        let view = match AmpSettingsView::new(self.table, &on_change, &on_choose) {
             Ok(view) => Rc::new(view),
             Err(error) => {
                 tracing::error!(%error, "building the amp settings dialog failed");
@@ -217,17 +223,24 @@ impl Ui {
 
     fn edit_setting(self: &Rc<Self>, id: &'static str, edit: Edit) {
         match edit {
-            Edit::Discrete(value) => {
-                if self.stage_setting(id, value) {
-                    self.flush_settings();
-                }
-            }
+            Edit::Discrete(value) => return self.choose_settings(&[(id, value)]),
             Edit::Continuous(value) => {
                 if self.stage_setting(id, value) {
                     self.schedule_settings_write();
                 }
             }
             Edit::Released => self.flush_settings(),
+        }
+        self.show_amp_settings();
+    }
+
+    fn choose_settings(&self, values: &[(&'static str, u16)]) {
+        let mut staged = false;
+        for &(id, value) in values {
+            staged |= self.stage_setting(id, value);
+        }
+        if staged {
+            self.flush_settings();
         }
         self.show_amp_settings();
     }

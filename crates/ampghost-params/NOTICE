@@ -138,6 +138,13 @@ Changes made to the derived data
   0 to 100 shown as 0 to 200 %, 01 To Effect Level, raw 0 to 40 shown as -20 to +20 dB, and
   06 Loop Back. All of these rows are "bts". The copy of the selected setting at 00 00 00 11 to
   28 and the block output are unchanged. The table now has 787 parameters.
+* The block line_out was added from BOSS TONE STUDIO for KATANA MkII 2.1.0 (address_map.js
+  prm_prop_system, prm_prop_sys_lineout_custom and prm_prop_sys_lineout_custom_setting): 00 00 01 10
+  Custom, 11 Custom Select, and for two microphones at 12 and 18 the type, the distance 0 to 20 cm
+  and the position 0 to 10 cm, all "bts". 00 00 00 29 moved there from the block output as
+  line_out_air_feel, with the official choice Rec instead of Record. The microphone types are written
+  out: DYN57, DYN421, CND451, CND87 and RBN121 are Dynamic 57, Dynamic 421, Condenser 451,
+  Condenser 87 and Ribbon 121. The table now has 795 parameters.
 * data/official_ranges.json lists the official raw range of every Temporary patch byte
   (60 00 xx xx) from BOSS TONE STUDIO 2.1.0 address_map.js, as page, byte, size, min, max.
   Full patch writes normalise fixed values and reject any other value outside these ranges.
